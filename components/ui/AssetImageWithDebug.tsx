@@ -13,22 +13,11 @@ import { ImageIcon } from "lucide-react";
  */
 
 // Helper function to validate if a string is a valid image URL/path
-// Supports:
-// - Relative paths: "/uploads/image.jpg"
-// - Absolute URLs: "http://..." or "https://..."
-// - Supabase Storage URLs: "https://*.supabase.co/storage/v1/object/public/..."
+// Supports relative paths ("/uploads/...") and absolute URLs ("https://media.dmf-talents.de/...").
 const isValidImagePath = (value: string | null | undefined): boolean => {
   if (!value || typeof value !== "string") return false;
-
-  // Check if it starts with "/" (relative path)
   if (value.startsWith("/")) return true;
-
-  // Check if it starts with "http://" or "https://" (absolute URL)
   if (value.startsWith("http://") || value.startsWith("https://")) return true;
-
-  // Additional check: Supabase Storage URLs (should already be https://, but double-check)
-  if (value.includes("supabase.co") && value.includes("storage")) return true;
-
   return false;
 };
 

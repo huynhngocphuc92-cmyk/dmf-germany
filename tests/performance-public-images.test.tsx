@@ -3,20 +3,25 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { isOptimizablePublicImage } from "@/lib/images/optimization";
 import { AssetImageWithDebug } from "@/components/ui/AssetImageWithDebug";
 import { Logo } from "@/components/Logo";
-const image = "https://fixture.supabase.co/storage/v1/object/public/images/photo.jpg";
-it("optimizes public raster images and local public files", () => {
+
+const image = "https://media.dmf-talents.de/uploads/theme/photo.jpg";
+const legacyImage = "https://media.dmf-talents.de/legacy/images/theme/photo.jpg";
+
+it("optimizes public R2 raster images and local public files", () => {
   expect(isOptimizablePublicImage(image)).toBe(true);
+  expect(isOptimizablePublicImage(legacyImage)).toBe(true);
   expect(isOptimizablePublicImage("/images/logo.png")).toBe(true);
 });
+
 it("keeps signed/private/unknown image URLs outside the shared optimizer", () => {
   for (const value of [
     image + "?token=not-a-real-token",
-    "https://fixture.supabase.co/storage/v1/object/sign/private/photo.jpg?token=fixture",
-    "https://fixture.supabase.co/storage/v1/object/authenticated/private/photo.jpg",
-    "https://fixture.supabase.co.evil.invalid/storage/v1/object/public/images/photo.jpg",
+    "/api/portal/storage?path=portal/u1/doc.jpg&exp=9999&sig=abc",
+    "https://media.dmf-talents.de/private/photo.jpg",
+    "https://fixture.supabase.co/storage/v1/object/public/images/photo.jpg",
     "https://unknown.example.invalid/photo.jpg",
-    "http://fixture.supabase.co/storage/v1/object/public/images/photo.jpg",
-    "//fixture.supabase.co/storage/v1/object/public/images/photo.jpg",
+    "http://media.dmf-talents.de/uploads/theme/photo.jpg",
+    "//media.dmf-talents.de/uploads/theme/photo.jpg",
     "/api/portal/asset.jpg",
     "/portal/private.jpg",
     "/images/../api/private.jpg",
@@ -27,6 +32,7 @@ it("keeps signed/private/unknown image URLs outside the shared optimizer", () =>
   ])
     expect(isOptimizablePublicImage(value), value).toBe(false);
 });
+
 it("renders responsive optimized public service images while retaining direct signed sources", () => {
   const publicHtml = renderToStaticMarkup(
     <AssetImageWithDebug src={image} configKey="test" alt="Public service" fill />
@@ -43,6 +49,7 @@ it("renders responsive optimized public service images while retaining direct si
   );
   expect(privateHtml).not.toContain("/_next/image?");
 });
+
 it("serves the public header logo at responsive sizes instead of its multi-megapixel original", () => {
   expect(renderToStaticMarkup(<Logo logoUrl={image} />)).toContain("/_next/image?");
 });

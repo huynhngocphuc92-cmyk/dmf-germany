@@ -2,8 +2,9 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
-import { createHmac } from "node:crypto";
-import { createServerClient } from "@supabase/ssr";
+import { createHash, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -60,7 +61,7 @@ let writeMode = "allow";
 const heldWrites = [];
 const historyRows = new Map();
 const rpcCalls = new Map();
-const studentProfiles = new Map();
+
 const fixtureAdmin = {
   id: "00000000-0000-4000-8000-000000000001",
   aud: "authenticated",
@@ -71,306 +72,154 @@ const fixtureAdmin = {
   created_at: "2026-09-01T00:00:00Z",
   is_anonymous: false,
 };
-const tokenPart = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
-const tokenPayload = `${tokenPart({ alg: "HS256", typ: "JWT" })}.${tokenPart({ sub: fixtureAdmin.id, role: "authenticated", app_metadata: { role: "admin" }, exp: Math.floor(Date.now() / 1000) + 3600 })}`;
-const fixtureToken = `${tokenPayload}.${createHmac("sha256", "local-fixture-only").update(tokenPayload).digest("base64url")}`;
+const fixtureKey = crypto.randomUUID();
+const db = new DatabaseSync(":memory:");
+db.exec(readFileSync("migrations/d1/0001_initial_schema.sql", "utf8"));
+db.prepare("INSERT INTO site_assets(key,value,asset_type) VALUES ('home_hero_bg',?,'image')").run(
+  heroFixture
+);
+const adminToken = randomBytes(32).toString("hex");
+db.prepare(
+  "INSERT INTO users(id,email,role,account_type,email_confirmed_at) VALUES (?,?,'admin','admin',?)"
+).run(fixtureAdmin.id, fixtureAdmin.email, fixtureAdmin.created_at);
+db.prepare("INSERT INTO auth_sessions(id,user_id,token_hash,expires_at) VALUES (?,?,?,?)").run(
+  crypto.randomUUID(),
+  fixtureAdmin.id,
+  createHash("sha256").update(adminToken).digest("hex"),
+  "2999-12-31"
+);
+db.prepare(
+  "INSERT INTO posts(" +
+    Object.keys(blogPost).join(",") +
+    ") VALUES (" +
+    Object.keys(blogPost)
+      .map(() => "?")
+      .join(",") +
+    ")"
+).run(...Object.values(blogPost));
+db.prepare("INSERT INTO post_slug_redirects(slug,post_id) VALUES ('fixture-old',?)").run(
+  blogPost.id
+);
+const syncCandidates = () => {
+  db.exec("DELETE FROM candidates");
+  if (candidate.publication_status === "published" && !candidate.publication_valid_until) return;
+  const fields = { ...candidate, publication_reviewed_by: fixtureAdmin.id };
+  delete fields.unexpected_secret;
+  db.prepare(
+    "INSERT INTO candidates(" +
+      Object.keys(fields).join(",") +
+      ") VALUES (" +
+      Object.keys(fields)
+        .map(() => "?")
+        .join(",") +
+      ")"
+  ).run(...Object.values(fields).map((v) => (typeof v === "boolean" ? Number(v) : v)));
+};
+syncCandidates();
+function syncResults() {
+  for (const row of db.prepare("SELECT * FROM intake_submissions").all()) {
+    const table = row.kind === "lead" ? "leads" : "inquiries";
+    const source = row.kind === "lead" ? "lead" : "inquiry";
+    receipts.set(row.id, {
+      p_kind: row.kind,
+      p_payload: JSON.parse(row.payload),
+      recordId: row.record_id,
+    });
+    inbox.set(
+      source + ":" + row.id,
+      db.prepare("SELECT * FROM " + table + " WHERE id=?").get(row.record_id)
+    );
+  }
+  for (const row of db.prepare("SELECT * FROM chat_sessions").all())
+    historyRows.set(row.session_id, {
+      p_messages: JSON.parse(row.messages),
+      p_owner_token: row.owner_token_hash,
+    });
+}
 const fixture = createServer(async (request, response) => {
-  const url = new URL(request.url, "http://localhost");
-  response.setHeader("Content-Type", "application/json");
-  if (url.pathname === "/auth/v1/token") {
-    let raw = "";
-    for await (const chunk of request) raw += chunk;
-    const login = JSON.parse(raw);
-    if (login.email !== "admin@example.invalid" || login.password !== "local-fixture-only") {
-      response.writeHead(400);
-      response.end(JSON.stringify({ message: "Invalid login credentials" }));
-      return;
-    }
-    response.end(
-      JSON.stringify({
-        access_token: fixtureToken,
-        refresh_token: "fixture-refresh",
-        expires_in: 3600,
-        token_type: "bearer",
-        user: fixtureAdmin,
-      })
-    );
-  } else if (
-    url.pathname === "/auth/v1/user" &&
-    request.headers.authorization === `Bearer ${fixtureToken}`
+  if (
+    request.method !== "POST" ||
+    request.url !== "/query" ||
+    request.headers.authorization !== "Bearer " + fixtureKey
   ) {
-    response.end(JSON.stringify(fixtureAdmin));
-  } else if (url.pathname === "/rest/v1/rpc/dmf_request_assignees") {
-    assert.equal(request.headers.authorization, `Bearer ${fixtureToken}`);
-    response.end(JSON.stringify([{ id: fixtureAdmin.id, label: fixtureAdmin.email }]));
-  } else if (
-    url.pathname === "/rest/v1/dmf_request_inbox" ||
-    ["/rest/v1/inquiries", "/rest/v1/leads"].includes(url.pathname)
-  ) {
-    if (request.headers.authorization !== `Bearer ${fixtureToken}`) {
-      response.writeHead(403);
-      response.end("[]");
-      return;
-    }
-    let rows = [...inbox.values()].filter(
-      (row) =>
-        url.pathname.endsWith("dmf_request_inbox") ||
-        row.source === (url.pathname.endsWith("leads") ? "lead" : "inquiry")
-    );
-    for (const [field, filter] of url.searchParams) {
-      if (filter.startsWith("eq."))
-        rows = rows.filter((row) => String(row[field]) === filter.slice(3));
-      if (filter === "is.null") rows = rows.filter((row) => row[field] === null);
-      if (filter.startsWith("neq.")) rows = rows.filter((row) => row[field] !== filter.slice(4));
-      if (filter.startsWith("lt."))
-        rows = rows.filter((row) => row[field] && row[field] < filter.slice(3));
-      if (filter.startsWith("ilike."))
-        rows = rows.filter((row) =>
-          String(row[field])
-            .toLowerCase()
-            .includes(filter.slice(6).replaceAll("%", "").toLowerCase())
-        );
-    }
-    if (request.method === "PATCH") {
-      let raw = "";
-      for await (const chunk of request) raw += chunk;
-      const update = JSON.parse(raw);
-      for (const row of rows)
-        Object.assign(row, update, {
-          workflow_version: row.workflow_version + 1,
-          stage:
-            update.status === "new"
-              ? "new"
-              : ["completed", "converted", "lost"].includes(update.status)
-                ? "closed"
-                : "active",
-          updated_at: new Date().toISOString(),
+    response.writeHead(403).end();
+    return;
+  }
+  try {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const { statements, batch } = JSON.parse(Buffer.concat(chunks).toString());
+    const { sql, params } = statements[0];
+    const ok = (obj) =>
+      response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(obj));
+    if (/INSERT INTO intake_rate_limits/i.test(sql)) {
+      if (rateMode === "network") return response.destroy();
+      if (rateMode === "hang") return;
+      if (rateMode === "unavailable") return response.writeHead(503).end();
+      if (rateMode === "deny")
+        return ok({
+          success: true,
+          results: [
+            { count: 999, expires_at: new Date(Date.parse(params[2]) + 25000).toISOString() },
+          ],
         });
+      db.exec("DELETE FROM intake_rate_limits");
     }
-    rows.sort((a, b) => b.created_at.localeCompare(a.created_at));
-    response.setHeader("Content-Range", `0-${Math.max(0, rows.length - 1)}/${rows.length}`);
-    if (request.method === "HEAD") {
-      response.end();
-      return;
-    }
-    const single = request.headers.accept?.includes("vnd.pgrst.object");
-    response.end(JSON.stringify(single ? (rows[0] ?? null) : rows));
-  } else if (url.pathname.startsWith("/rest/v1/rpc/")) {
-    assert.equal(
-      request.headers.apikey,
-      "fixture-service-key",
-      "intake must use the server credential"
-    );
-    let raw = "";
-    for await (const chunk of request) raw += chunk;
-    const input = JSON.parse(raw);
-    const rpcName = url.pathname.split("/").at(-1);
-    rpcCalls.set(rpcName, (rpcCalls.get(rpcName) || 0) + 1);
-    if (rpcName === "dmf_check_rate_limit" && rateMode === "network") {
-      request.socket.destroy();
-      return;
-    }
-    if (rpcName === "dmf_check_rate_limit" && rateMode === "hang") return;
-    if (["dmf_receive_intake", "dmf_save_chat"].includes(rpcName)) {
-      if (writeMode === "network") {
-        request.socket.destroy();
-        return;
-      }
-      if (writeMode === "error") {
-        response.writeHead(503);
-        response.end('{"message":"synthetic write unavailable"}');
-        return;
-      }
-      if (writeMode === "hold") {
-        heldWrites.push({ response, input });
-        return;
-      }
-    }
-    if (url.pathname.endsWith("/dmf_check_rate_limit")) {
-      if (rateMode === "unavailable") {
-        response.writeHead(503);
-        response.end(JSON.stringify({ code: "08006", message: "fixture limiter unavailable" }));
-      } else {
-        response.end(JSON.stringify({ success: rateMode !== "deny", remaining: 0, resetIn: 25 }));
-      }
-    } else if (url.pathname.endsWith("/dmf_receive_intake")) {
-      if (input.p_payload.email === "failure@example.invalid") {
-        response.writeHead(503);
-        response.end(
-          JSON.stringify({ code: "TEST_FAILURE", message: "fixture persistence unavailable" })
-        );
-      } else {
-        const duplicate = receipts.has(input.p_id);
-        if (duplicate && JSON.stringify(receipts.get(input.p_id)) !== JSON.stringify(input)) {
-          response.writeHead(409);
-          response.end(JSON.stringify({ code: "23505", message: "synthetic conflicting key" }));
-          return;
-        }
-        receipts.set(input.p_id, input);
-        if (!duplicate) {
-          const p = input.p_payload;
-          const source = input.p_kind === "lead" ? "lead" : "inquiry";
-          inbox.set(`${source}:${input.p_id}`, {
-            reference: input.p_id,
-            id: input.p_id,
-            source,
-            kind: p.requestPurpose || input.p_kind,
-            contact_name: p.name || null,
-            email: p.email,
-            phone: p.phone || null,
-            company: p.company || null,
-            message: p.message || p.interest || null,
-            status: "new",
-            stage: "new",
-            candidate_id: p.candidateId || null,
-            candidate_code: p.candidateId?.slice(0, 8).toUpperCase() || null,
-            service: p.service || null,
-            headcount: p.headcount || null,
-            work_location: p.location || null,
-            start_window: p.timing || null,
-            source_path: p.sourcePath || null,
-            campaign: p.campaign || {},
-            assigned_to: null,
-            follow_up_on: null,
-            next_action: null,
-            notes: null,
-            workflow_version: 0,
-            created_at: new Date().toISOString(),
-            updated_at: null,
-            search_text: [p.company, p.name, p.email].filter(Boolean).join(" "),
-          });
-        }
-        if (writeMode === "commit-network") {
-          request.socket.destroy();
-          return;
-        }
-        response.end(JSON.stringify({ duplicate }));
-      }
-    } else if (url.pathname.endsWith("/dmf_save_chat")) {
-      const previous = historyRows.get(input.p_session_id);
-      const allowed = !previous || previous.p_owner_token === input.p_owner_token;
-      if (allowed) historyRows.set(input.p_session_id, input);
-      response.end(JSON.stringify(allowed));
-    } else {
-      response.writeHead(404);
-      response.end("{}");
-    }
-  } else if (url.pathname === "/rest/v1/candidates") {
-    if (request.headers.authorization === `Bearer ${fixtureToken}`) {
-      if (request.method === "PATCH") {
-        let raw = "";
-        for await (const chunk of request) raw += chunk;
-        Object.assign(candidate, JSON.parse(raw), { updated_at: new Date().toISOString() });
-      }
-      response.end(
-        JSON.stringify(
-          request.headers.accept?.includes("vnd.pgrst.object") ? candidate : [candidate]
-        )
-      );
-      return;
-    }
+    // Simulate a disconnect persisting through the immediate read-back.
     if (
-      url.searchParams.get("publication_status") !== "eq.published" ||
-      !url.searchParams.get("publication_valid_until")?.startsWith("gte.")
-    ) {
-      response.writeHead(400);
-      response.end(JSON.stringify({ message: "Publication filter required" }));
-      return;
-    }
-    candidateQueries++;
-    candidateRequests.push(url);
-    if (candidateGate) await candidateGate;
-    if (candidateMode === "hang") {
-      const hanging = { closedAt: null };
-      candidateHangs.push(hanging);
-      response.once("close", () => {
-        if (!response.writableEnded) hanging.closedAt = performance.now();
-      });
-      // Never send headers or a body; the real SDK must cancel the request.
-      return;
-    }
-    if (candidateMode === "fail") {
-      // Nonretryable: wire-attempt counts here describe one fresh query.
-      response.writeHead(400);
-      response.end(JSON.stringify({ message: "synthetic candidate query failure" }));
-      return;
-    }
-    const cutoff = url.searchParams.get("publication_valid_until").slice(4);
-    const visible =
-      candidate.publication_status === "published" &&
-      candidate.publication_valid_until != null &&
-      candidate.publication_valid_until >= cutoff &&
-      (url.searchParams.get("is_featured") !== "eq.true" || candidate.is_featured);
-    // Over-return fields deliberately: the application's DTO must strip them.
-    response.end(JSON.stringify(visible ? [candidate] : []));
-  } else if (url.pathname === "/rest/v1/site_assets") {
-    response.end(
-      JSON.stringify([{ key: "home_hero_bg", value: heroFixture, asset_type: "IMAGE" }])
-    );
-  } else if (url.pathname === "/rest/v1/posts") {
-    const rows =
-      blogPublished &&
-      (!url.searchParams.has("slug") || url.searchParams.get("slug") === "eq.fixture-current")
-        ? [blogPost]
-        : [];
-    if (request.headers.accept?.includes("vnd.pgrst.object")) {
-      if (!rows.length) {
-        response.writeHead(406);
-        response.end(JSON.stringify({ code: "PGRST116", message: "No rows" }));
-      } else response.end(JSON.stringify(rows[0]));
-    } else response.end(JSON.stringify(rows));
-  } else if (url.pathname === "/rest/v1/post_slug_redirects") {
-    response.end(
-      JSON.stringify(
-        blogPublished && url.searchParams.get("slug") === "eq.fixture-old"
-          ? [{ post_id: blogPost.id }]
-          : []
-      )
-    );
-  } else if (url.pathname === "/rest/v1/student_profiles") {
-    if (request.headers.authorization !== `Bearer ${fixtureToken}`) {
-      response.writeHead(403);
-      response.end("[]");
-      return;
-    }
-    if (request.method === "POST") {
-      let raw = "";
-      for await (const chunk of request) raw += chunk;
-      const body = JSON.parse(raw);
-      const now = new Date().toISOString();
-      const created = {
-        id: "34567890-1111-4111-8111-111111111111",
-        ai_enabled: false,
-        invite_code_used: null,
-        sync_status: "draft",
-        created_at: now,
-        updated_at: now,
-        ...body,
-      };
-      studentProfiles.set(created.user_id, created);
-      response.writeHead(201);
-      response.end(
-        JSON.stringify(request.headers.accept?.includes("vnd.pgrst.object") ? created : [created])
-      );
-      return;
-    }
-    const userFilter = url.searchParams.get("user_id");
-    let rows = [...studentProfiles.values()];
-    if (userFilter?.startsWith("eq.")) {
-      rows = rows.filter((row) => row.user_id === userFilter.slice(3));
-    }
-    if (request.headers.accept?.includes("vnd.pgrst.object")) {
-      if (!rows.length) {
-        response.writeHead(406);
-        response.end(JSON.stringify({ code: "PGRST116", message: "No rows" }));
-      } else {
-        response.end(JSON.stringify(rows[0]));
+      writeMode === "commit-network" &&
+      /FROM intake_submissions WHERE id/.test(sql) &&
+      receipts.has(params[0])
+    )
+      return response.destroy();
+    const write = /INSERT INTO (intake_submissions|chat_sessions)/i.test(sql);
+    if (write) {
+      if (writeMode === "network") return response.destroy();
+      if (writeMode === "error" || JSON.stringify(params).includes("failure@example.invalid"))
+        return response.writeHead(503).end();
+      if (writeMode === "hold") {
+        heldWrites.push({ response });
+        return;
       }
-    } else {
-      response.end(JSON.stringify(rows));
     }
-  } else {
-    response.end("[]");
+    if (/FROM candidates WHERE publication_status/.test(sql)) {
+      candidateQueries++;
+      candidateRequests.push({ sql, params });
+      if (candidateGate) await candidateGate;
+      if (candidateMode === "hang") {
+        candidateHangs.push(response);
+        return;
+      }
+      if (candidateMode === "fail") return response.writeHead(503).end();
+      syncCandidates();
+    }
+    if (/FROM (posts|post_slug_redirects)/i.test(sql))
+      db.prepare("UPDATE posts SET status=? WHERE id=?").run(
+        blogPublished ? "published" : "draft",
+        blogPost.id
+      );
+    if (/FROM notification_deliveries|UPDATE notification_deliveries/i.test(sql))
+      rpcCalls.set("notification", true);
+    if (batch) db.exec("BEGIN IMMEDIATE");
+    let results;
+    try {
+      results = statements.map(({ sql, params }) => {
+        const s = db.prepare(sql);
+        if (s.columns().length) return { success: true, results: s.all(...params), meta: {} };
+        const { changes } = s.run(...params);
+        return { success: true, results: [], meta: { changes } };
+      });
+      if (batch) db.exec("COMMIT");
+    } catch (err) {
+      if (batch) db.exec("ROLLBACK");
+      throw err;
+    }
+    if (write) syncResults();
+    if (write && writeMode === "commit-network") return response.destroy();
+    ok(batch ? results : results[0]);
+  } catch (error) {
+    console.error("SQLite fixture", error.message);
+    response.writeHead(500).end();
   }
 });
 fixture.listen(0, "127.0.0.1");
@@ -379,9 +228,12 @@ const fixturePort = fixture.address().port;
 const appPort = Number(process.env.SMOKE_PORT || 4198);
 const env = {
   ...process.env,
-  NEXT_PUBLIC_SUPABASE_URL: `http://127.0.0.1:${fixturePort}`,
-  NEXT_PUBLIC_SUPABASE_ANON_KEY: "fixture-anon-key",
-  SUPABASE_SERVICE_ROLE_KEY: "fixture-service-key",
+  APP_ENV: "preview",
+  DMF_FIXTURE_PORT: String(fixturePort),
+  DMF_FIXTURE_KEY: fixtureKey,
+  DMF_AI_PROVIDER: "legacy",
+  NEXT_PUBLIC_TURNSTILE_SITE_KEY: "",
+  TURNSTILE_SECRET: "",
   NEXT_TELEMETRY_DISABLED: "1",
   VERCEL_ENV: "preview",
   INTAKE_TEST_BACKEND: "true",
@@ -390,7 +242,7 @@ const env = {
   GEMINI_API_KEY: "",
   OPENROUTER_API_KEY: "",
   GOOGLE_GENERATIVE_AI_API_KEY: "",
-  SUPABASE_SECRET_KEY: "",
+
   SMTP_HOST: "",
   SMTP_PORT: "",
   OPENAI_API_KEY: "",
@@ -406,7 +258,7 @@ const env = {
 };
 let app;
 try {
-  if (!intakeOnly) {
+  if (!intakeOnly && !process.argv.includes("--reuse-build")) {
     const build = spawn(
       process.execPath,
       ["node_modules/next/dist/bin/next", "build", ...(webpackBuild ? ["--webpack"] : [])],
@@ -421,6 +273,8 @@ try {
   app = spawn(
     process.execPath,
     [
+      "--import",
+      "./tests/helpers/d1-smoke-context.mjs",
       "node_modules/next/dist/bin/next",
       intakeOnly ? "dev" : "start",
       ...(intakeOnly ? ["--webpack"] : []),
@@ -540,15 +394,12 @@ try {
     if (readError) throw readError;
     assertBothRegions(streamed);
     assert.equal(candidateQueries - before, 1);
-    const query = candidateRequests.at(-1).searchParams;
-    assert.equal(query.get("is_featured"), "eq.true");
-    assert.equal(query.get("limit"), "20");
-    assert.equal(query.get("publication_status"), "eq.published");
-    assert.equal(
-      query.get("publication_valid_until"),
-      `gte.${new Date().toISOString().slice(0, 10)}`
-    );
-
+    const { sql, params } = candidateRequests.at(-1);
+    assert.match(sql, /is_featured = 1/);
+    assert.match(sql, /LIMIT [?]/);
+    assert.match(sql, /publication_status = 'published'/);
+    assert.match(sql, /publication_valid_until >= [?]/);
+    assert.deepEqual(params, [new Date().toISOString().slice(0, 10), 20]);
     const requestHome = async () => {
       const count = candidateQueries;
       const response = await fetch(base, {
@@ -629,11 +480,8 @@ try {
     if (hangError) throw hangError;
     assert.ok(performance.now() - hangStartedAt < 7500, "homepage exceeded deadline allowance");
     assertUnavailable(hangingHtml);
-    await waitFor(
-      () => candidateHangs.slice(hangCount).every((hang) => hang.closedAt !== null),
-      "SDK candidate HTTP request was not aborted",
-      1000
-    );
+    // D1 has no network abort handle. The route must still meet its deadline.
+    for (const res of candidateHangs.slice(hangCount)) res.writeHead(503).end();
     candidateMode = "allow";
     const recoveredCode = "76543210";
     const recoveredProfession = "Fresh recovered fixture profession";
@@ -934,30 +782,27 @@ try {
     rateMode = "allow";
   }
   if (!p1Backend) {
-    const authCookies = [];
-    const authClient = createServerClient(`http://127.0.0.1:${fixturePort}`, "fixture-anon-key", {
-      cookies: { getAll: () => authCookies, setAll: (values) => authCookies.push(...values) },
-    });
-    const signedIn = await authClient.auth.signInWithPassword({
-      email: fixtureAdmin.email,
-      password: "local-fixture-only",
-    });
-    assert.equal(signedIn.error, null);
-    const headers = { Cookie: authCookies.map((c) => `${c.name}=${c.value}`).join("; ") };
+    const headers = { Cookie: "dmf_session=" + adminToken };
     // Each public path must produce an authenticated admin receipt with the same reference.
     for (const [source, reference, expected] of [
       ["inquiry", key, contact.email],
       ["inquiry", hiringKey, hiring.company],
       ["lead", leadKey, lead.email],
     ]) {
-      const receipt = await fetch(`${base}/admin/requests/${source}/${reference}`, { headers });
+      const receipt = await fetch(
+        `${base}/admin/requests/${source}/${receipts.get(reference).recordId}`,
+        { headers }
+      );
       assert.equal(receipt.status, 200);
       const receiptHtml = await receipt.text();
       assert.ok(
         receiptHtml.includes(expected),
         `${source}: submitted data missing in admin receipt`
       );
-      assert.ok(receiptHtml.includes(reference), `${source}: receipt reference missing`);
+      assert.ok(
+        receiptHtml.includes(receipts.get(reference).recordId),
+        `${source}: receipt reference missing`
+      );
     }
     process.stdout.write(
       "PASS fixture intake HTTP -> persistence -> authenticated admin: contact/hiring/chat lead; retries, validation, limiter denial/outage and database failure never claim saved\n"
@@ -965,7 +810,10 @@ try {
     const adminInbox = await fetch(`${base}/admin/requests?kind=hiring`, { headers });
     assert.equal(adminInbox.status, 200);
     assert.ok((await adminInbox.text()).includes("Fixture Hiring Works"));
-    const detail = await fetch(`${base}/admin/requests/inquiry/${hiringKey}`, { headers });
+    const detail = await fetch(
+      `${base}/admin/requests/inquiry/${receipts.get(hiringKey).recordId}`,
+      { headers }
+    );
     assert.equal(detail.status, 200);
     const detailHtml = await detail.text();
     for (const value of [
@@ -1013,8 +861,8 @@ try {
       assert.ok(
         res.headers
           .get("content-security-policy")
-          ?.includes("media-src 'self' blob: https://*.supabase.co"),
-        `${portalPublicPath} CSP must permit blob: and Supabase media playback`
+          ?.includes("media-src 'self' blob: https://media.dmf-talents.de"),
+        `${portalPublicPath} CSP must permit blob: and R2 media playback`
       );
       const html = await res.text();
       assert.ok(!html.includes("<footer"), `${portalPublicPath} must hide public B2B footer`);
@@ -1035,6 +883,39 @@ try {
       "PASS /portal: anonymous redirect, noindex, scoped camera/mic Permissions-Policy, CSP media-src, chrome isolation, and authenticated workspace bootstrap\n"
     );
   }
+  const appointmentKey = crypto.randomUUID();
+  const booking = {
+    ...contact,
+    sourcePath: "/termin",
+    message: "Terminanfrage für Umit Elezov: Montag 11 Uhr MEZ",
+  };
+  const submitBooking = () =>
+    fetch(base + "/api/contact", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": appointmentKey,
+        "X-DMF-Analytics": "1",
+      },
+      body: JSON.stringify(booking),
+    });
+  const saved = await submitBooking();
+  assert.equal(saved.status, 200);
+  assert.equal(saved.headers.get("X-DMF-Conversion"), "appointment");
+  assert.equal(inbox.get("inquiry:" + appointmentKey).source_path, "/termin");
+  assert.equal((await submitBooking()).headers.get("X-DMF-Conversion"), null);
+  const jobs = db
+    .prepare(
+      "SELECT channel,status FROM notification_deliveries WHERE submission_id=? ORDER BY channel"
+    )
+    .all(appointmentKey);
+  assert.deepEqual(
+    jobs.map((r) => r.channel),
+    ["auto_reply", "email", "telegram"]
+  );
+  assert.ok(jobs.every((r) => r.status === "pending"));
+  assert.equal((await fetch(base + "/api/portal/storage")).status, 401);
+  process.stdout.write("PASS D1 booking, durable queue, deduplication and private R2 denial\n");
   // The default CI smoke also gates the backend failure/timeout regressions.
   const { verifyP1Http } = await import("./p1-backend-http.mjs");
   await verifyP1Http({
@@ -1052,9 +933,7 @@ try {
     heldWrites,
   });
   if (process.env.SMOKE_KEEP_SERVER === "1") {
-    process.stdout.write(
-      `LOCAL BROWSER FIXTURE READY ${base} (synthetic admin: admin@example.invalid / local-fixture-only)\n`
-    );
+    process.stdout.write(`LOCAL BROWSER FIXTURE READY ${base} (isolated D1 fixture)\n`);
     await new Promise((resolve) => {
       process.once("SIGTERM", resolve);
       process.once("SIGINT", resolve);
@@ -1066,5 +945,6 @@ try {
     await once(app, "exit");
   }
   fixture.closeAllConnections();
+  db.close();
   await new Promise((resolve) => fixture.close(resolve));
 }

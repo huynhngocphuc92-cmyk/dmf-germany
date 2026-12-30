@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { getPublicCandidateById } from "@/lib/supabase/candidates";
+import { getPublicCandidateById } from "@/lib/db/candidates";
 import { findDmfPoolCandidateById } from "@/lib/candidates/dmf-pool-data";
 import { pageMetadata, siteUrl, SITE_NAME } from "@/lib/site";
 import { categoryLabels } from "@/app/admin/candidates/types";

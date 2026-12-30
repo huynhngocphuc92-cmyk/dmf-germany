@@ -75,8 +75,17 @@
       "service": "dmf-talents"
     }
   ],
+  "d1_databases": [
+    {
+      "binding": "DMF_DB",
+      "database_name": "dmf-talents-db",
+      "database_id": "9d3e0976-84dc-43eb-aab6-ea52a5053e74",
+      "migrations_dir": "migrations/d1"
+    }
+  ],
   "r2_buckets": [
     { "binding": "DMF_PUBLIC_MEDIA", "bucket_name": "dmf-talents-media" },
+    { "binding": "DMF_PRIVATE_MEDIA", "bucket_name": "dmf-talents-private", "jurisdiction": "eu" },
     {
       "binding": "NEXT_INC_CACHE_R2_BUCKET",
       "bucket_name": "dmf-talents-next-cache"
@@ -116,8 +125,6 @@
     "NOTIFICATION_DELIVERY": "enabled",
     "SMTP_FROM": "contact@dmf-talents.de",
     "CONTACT_EMAIL": "contact@dmf-talents.de",
-    "NEXT_PUBLIC_SUPABASE_URL": "https://iihprcuhmilmymlbktpy.supabase.co",
-    "NEXT_PUBLIC_SUPABASE_ANON_KEY": "sb_publishable_xYIoiJIgepiCQDa2d4tOjw_5voIT82e",
     "CF_ACCOUNT_ID": "cd2355b1655a8bf991ab9faaa0d14d5f",
     "NEXT_PUBLIC_MEDIA_BASE_URL": "https://media.dmf-talents.de",
     "NEXT_PUBLIC_TURNSTILE_SITE_KEY": "0x4AAAAAAGJ1Ao5DQXrcFM7U",

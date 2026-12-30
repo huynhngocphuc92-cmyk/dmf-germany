@@ -71,7 +71,7 @@ export async function DynamicImage({
   // Use database value if available, otherwise fallback (site_assets uses 'value' column)
   const imageSrc = config?.value || fallbackSrc;
 
-  // Determine if image is external (Supabase storage)
+  // Determine if image is external (R2 or another host)
   const bypassOptimization = !isOptimizablePublicImage(imageSrc);
 
   // Common image styles

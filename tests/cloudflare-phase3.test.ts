@@ -172,9 +172,7 @@ describe("Phase 3: R2 Media Offload, 308 Legacy Redirects & Analytics Engine", (
     expect(report.error).toBeTruthy();
   });
 
-  it("configures CSP headers to allow Cloudflare RUM and R2 media without GA4 or direct AI requests", async () => {
-    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://example.supabase.co");
-    vi.stubEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY", "sb_publishable_test");
+  it("configures CSP headers to allow Cloudflare RUM and R2 media without GA4, Supabase, or direct AI requests", async () => {
     const { default: nextConfig } = await import("../next.config");
     const rules = (await nextConfig.headers?.()) ?? [];
     const globalRule = rules.find((rule) => rule.source === "/:path*");
@@ -193,12 +191,10 @@ describe("Phase 3: R2 Media Offload, 308 Legacy Redirects & Analytics Engine", (
     );
 
     expect(csp).not.toMatch(
-      /google-analytics|analytics\.google|googletagmanager|api\.x\.ai|api\.telegram/
+      /google-analytics|analytics\.google|googletagmanager|supabase\.co|api\.x\.ai|api\.telegram/
     );
     expect(directives["script-src"]).toContain("https://static.cloudflareinsights.com");
     expect(directives["connect-src"]).toContain("https://cloudflareinsights.com");
-    expect(directives["media-src"]).toContain(
-      "'self' blob: https://*.supabase.co https://media.dmf-talents.de"
-    );
+    expect(directives["media-src"]).toContain("'self' blob: https://media.dmf-talents.de");
   });
 });

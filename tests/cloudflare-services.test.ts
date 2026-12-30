@@ -1,5 +1,4 @@
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
-import type { SupabaseClient } from "@supabase/supabase-js";
 import { generateText, WORKERS_AI_MODEL } from "@/lib/ai/text";
 import { getMailTransporter, isMailConfigured } from "@/lib/email/transporter";
 import { telegramConfig } from "@/lib/email/routing";
@@ -92,13 +91,12 @@ it("sends one message with Cloudflare reply-to, checks the receipt and never ret
   expect(bindings.DMF_EMAIL.send).toHaveBeenCalledTimes(3);
 });
 it("uses R2 only for public image uploads, and limits deletes to the exact category and origin", async () => {
-  const db = {} as SupabaseClient;
   const file = new File(["fixture"], "outside.html", { type: "image/jpeg" });
-  const url = await uploadAdminImage(db, "theme", file);
+  const url = await uploadAdminImage("theme", file);
   expect(url).toMatch(/^https:\/\/media\.dmf-talents\.de\/uploads\/theme\/[\w-]+\.jpg$/);
   expect(bindings.DMF_PUBLIC_MEDIA.put).toHaveBeenCalledOnce();
   await expect(
-    uploadAdminImage(db, "theme", new File(["hi"], "bad.html", { type: "text/html" }))
+    uploadAdminImage("theme", new File(["hi"], "bad.html", { type: "text/html" }))
   ).rejects.toThrow();
   for (const input of [
     url.replace("media.", "other."),
@@ -106,10 +104,10 @@ it("uses R2 only for public image uploads, and limits deletes to the exact categ
     url.replace("theme/", "avatars/"),
     url.replace("uploads/theme/", "candidates/dossiers/"),
   ]) {
-    expect(await deleteAdminImage(db, "theme", input)).toBe(false);
+    expect(await deleteAdminImage("theme", input)).toBe(false);
   }
   expect(bindings.DMF_PUBLIC_MEDIA.delete).not.toHaveBeenCalled();
-  expect(await deleteAdminImage(db, "theme", url)).toBe(true);
+  expect(await deleteAdminImage("theme", url)).toBe(true);
   expect(bindings.DMF_PUBLIC_MEDIA.delete).toHaveBeenCalledWith(new URL(url).pathname.slice(1));
 });
 it("searches real local images only", () => {

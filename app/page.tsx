@@ -9,7 +9,7 @@ import { TalentShowcase } from "@/components/b2b/TalentShowcase";
 import { CandidateRegionState } from "@/components/home/CandidateRegionState";
 import { HomeClient } from "./home-client";
 import { loadAssets } from "@/lib/theme-helpers";
-import { getHomepageFeaturedCandidates } from "@/lib/supabase/candidates";
+import { getHomepageFeaturedCandidates } from "@/lib/db/candidates";
 import { mergeWithDmfFeaturedCandidates } from "@/lib/candidates/dmf-pool-data";
 
 // Read publication state at request time, including withdrawals and expiry.

@@ -1,11 +1,8 @@
 "use server";
 
-import { createAdminClient as createClient } from "@/lib/auth/admin";
+import { requireAdmin } from "@/lib/auth/admin";
+import { listAdminCandidates } from "@/lib/db/candidates";
 import type { Candidate, CandidateCategory } from "./candidates/types";
-
-// ============================================
-// DASHBOARD STATS TYPES
-// ============================================
 
 export interface DashboardStats {
   totalCandidates: number;
@@ -32,44 +29,24 @@ export interface MonthlyCount {
   total: number;
 }
 
-// ============================================
-// GET DASHBOARD STATS
-// ============================================
-
 export async function getDashboardStats(): Promise<{
   data: DashboardStats | null;
   error: string | null;
 }> {
   try {
-    const supabase = await createClient();
+    await requireAdmin();
+    const allCandidates = await listAdminCandidates();
 
-    // Fetch all candidates
-    const { data: candidates, error } = await supabase
-      .from("candidates")
-      .select("*")
-      .order("created_at", { ascending: false });
-
-    if (error) {
-      console.error("Error fetching candidates:", error);
-      return { data: null, error: error.message };
-    }
-
-    const allCandidates = (candidates || []) as Candidate[];
-
-    // Calculate basic stats
     const totalCandidates = allCandidates.length;
-    // New applications: Candidates created in last 30 days
     const thirtyDaysAgo = new Date();
     thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-    const newApplications = allCandidates.filter((c) => {
-      const createdDate = new Date(c.created_at);
-      return createdDate >= thirtyDaysAgo;
-    }).length;
+    const newApplications = allCandidates.filter(
+      (c) => new Date(c.created_at) >= thirtyDaysAgo
+    ).length;
     const visaReady = allCandidates.filter((c) => c.visa_status === true).length;
     const featuredCount = allCandidates.filter((c) => c.is_featured === true).length;
     const successRate = totalCandidates > 0 ? Math.round((visaReady / totalCandidates) * 100) : 0;
 
-    // Category distribution
     const categoryDistribution: CategoryCount[] = [
       {
         category: "azubi",
@@ -88,12 +65,6 @@ export async function getDashboardStats(): Promise<{
       },
     ];
 
-    // Monthly data (last 6 months)
-    const monthlyData = getMonthlyData(allCandidates);
-
-    // Recent candidates (last 5)
-    const recentCandidates = allCandidates.slice(0, 5);
-
     return {
       data: {
         totalCandidates,
@@ -102,8 +73,8 @@ export async function getDashboardStats(): Promise<{
         featuredCount,
         successRate,
         categoryDistribution,
-        monthlyData,
-        recentCandidates,
+        monthlyData: getMonthlyData(allCandidates),
+        recentCandidates: allCandidates.slice(0, 5),
       },
       error: null,
     };
@@ -113,24 +84,15 @@ export async function getDashboardStats(): Promise<{
   }
 }
 
-// ============================================
-// HELPER: Get Monthly Data
-// ============================================
-
 function getMonthlyData(candidates: Candidate[]): MonthlyCount[] {
   const months: MonthlyCount[] = [];
   const now = new Date();
 
-  // Generate last 6 months
   for (let i = 5; i >= 0; i--) {
     const date = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    const monthKey = date.toISOString().slice(0, 7); // YYYY-MM
+    const monthKey = date.toISOString().slice(0, 7);
     const monthLabel = date.toLocaleDateString("de-DE", { month: "short" });
-
-    const monthCandidates = candidates.filter((c) => {
-      const candidateMonth = c.created_at?.slice(0, 7);
-      return candidateMonth === monthKey;
-    });
+    const monthCandidates = candidates.filter((c) => c.created_at?.slice(0, 7) === monthKey);
 
     months.push({
       month: monthLabel,
@@ -143,10 +105,6 @@ function getMonthlyData(candidates: Candidate[]): MonthlyCount[] {
 
   return months;
 }
-
-// ============================================
-// MOCK DATA (for demo when no real data)
-// ============================================
 
 export async function getMockDashboardStats(): Promise<DashboardStats> {
   return {

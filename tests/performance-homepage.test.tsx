@@ -6,7 +6,7 @@ import { HeroSection } from "@/components/sections/HeroSection";
 
 const mock = vi.hoisted(() => ({ assets: vi.fn(), candidates: vi.fn() }));
 vi.mock("@/lib/theme-helpers", () => ({ loadAssets: mock.assets }));
-vi.mock("@/lib/supabase/candidates", () => ({ getHomepageFeaturedCandidates: mock.candidates }));
+vi.mock("@/lib/db/candidates", () => ({ getHomepageFeaturedCandidates: mock.candidates }));
 vi.mock("@/app/home-client", () => ({ HomeClient: () => null }));
 import Home, { dynamic } from "@/app/page";
 

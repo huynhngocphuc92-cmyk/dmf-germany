@@ -4,7 +4,7 @@ Enrich All Published DMF Talents Blog Articles with Curated Authentic Drive Visu
 ===================================================================================
 Uses the 28 hand-verified authentic photos exported by the `dmf-drive-visual-curator`
 skill (`public/images/community/*.jpg`) to enrich all 161 published articles in
-Supabase (`posts` table):
+Cloudflare D1 (`posts` table):
 - Flagship 12 DMF Brand Series posts receive 3 bespoke inline `<figure>` blocks
   (total 4 images per post: 1 Hero Cover + 3 inline DMF Community photos).
 - All other 149 German B2B SEO/GEO posts receive 2 topically matched inline
@@ -26,8 +26,7 @@ import re
 import urllib.request
 from pathlib import Path
 
-SUPABASE_URL = "https://iihprcuhmilmymlbktpy.supabase.co"
-SERVICE_ROLE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImlpaHByY3VobWlsbXltbGJrdHB5Iiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc2NzYwNTk4MiwiZXhwIjoyMDgzMTgxOTgyfQ.JbraSUKjSW4iN1FV-bvBfL1CO943dk29ThQcD3ya0vQ"
+import dmf_d1
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 PUB_DIR = ROOT_DIR / "public"
@@ -505,34 +504,11 @@ def inject_figures_into_html(html: str, image_keys: list[str]) -> str:
 
 
 def fetch_published_posts() -> list[dict]:
-    url = f"{SUPABASE_URL}/rest/v1/posts?select=id,slug,title,content,status&status=eq.published&order=published_at.asc"
-    req = urllib.request.Request(
-        url,
-        headers={
-            "apikey": SERVICE_ROLE_KEY,
-            "Authorization": f"Bearer {SERVICE_ROLE_KEY}",
-        },
-    )
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    return dmf_d1.posts(published=True, ascending=True)
 
 
 def update_post_content(post_id: str, new_content: str) -> None:
-    url = f"{SUPABASE_URL}/rest/v1/posts?id=eq.{post_id}"
-    payload = json.dumps({"content": new_content}).encode("utf-8")
-    req = urllib.request.Request(
-        url,
-        data=payload,
-        method="PATCH",
-        headers={
-            "apikey": SERVICE_ROLE_KEY,
-            "Authorization": f"Bearer {SERVICE_ROLE_KEY}",
-            "Content-Type": "application/json",
-            "Prefer": "return=minimal",
-        },
-    )
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        _ = resp.read()
+    dmf_d1.update_content(post_id, new_content)
 
 
 def main() -> None:
@@ -543,7 +519,7 @@ def main() -> None:
             raise FileNotFoundError(f"Missing community image for {key}: {disk_path}")
 
     posts = fetch_published_posts()
-    print(f"Fetched {len(posts)} published posts from Supabase.")
+    print(f"Fetched {len(posts)} published posts from Cloudflare D1.")
 
     usage_counter: dict[str, int] = {k: 0 for k in ALL_KEYS}
     updated_count = 0

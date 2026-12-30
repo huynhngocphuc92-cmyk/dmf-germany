@@ -1,124 +1,55 @@
 import { getSiteConfigByKey, getSiteConfigsByKeys } from "@/actions/theme-actions";
 
 /**
- * Helper function to validate if a string is a valid image URL/path
- * Supports:
+ * Validate whether a string is a valid public image URL/path:
  * - Relative paths: "/uploads/image.jpg"
- * - Absolute URLs: "http://..." or "https://..."
- * - Supabase Storage URLs: "https://*.supabase.co/storage/v1/object/public/..."
+ * - Absolute URLs: "http://..." or "https://..." (including Cloudflare R2 media.dmf-talents.de)
  */
 function isValidImagePath(value: string | null | undefined): boolean {
   if (!value || typeof value !== "string") return false;
-
-  // Check if it starts with "/" (relative path)
   if (value.startsWith("/")) return true;
-
-  // Check if it starts with "http://" or "https://" (absolute URL)
   if (value.startsWith("http://") || value.startsWith("https://")) return true;
-
-  // Additional check: Supabase Storage URLs (should already be https://, but double-check)
-  if (value.includes("supabase.co") && value.includes("storage")) return true;
-
   return false;
 }
 
-/**
- * Helper function to load multiple assets at once
- * Returns a map of key -> value for easy access
- * IMPORTANT: Only returns valid image URLs, filters out key strings
- */
 export async function loadAssets(keys: string[]): Promise<Record<string, string | null>> {
   const assets: Record<string, string | null> = {};
-
   const { data, error } = await getSiteConfigsByKeys(keys);
-  // Only optional CMS assets fall back to null. Candidate publication reads are separate.
   const byKey = new Map((error ? [] : (data ?? [])).map((asset) => [asset.key, asset]));
 
   for (const key of keys) {
     const asset = byKey.get(key);
-    // site_assets table uses 'value' column
     const value = asset?.value || null;
-
-    // CRITICAL: If value is the key itself (invalid), return null instead
-    // This prevents passing key strings like "home_prog_nursing_img" to Image components
     if (value === key) {
-      console.warn(
-        `[loadAssets] ⚠️ Asset key "${key}" has value equal to key itself. This is invalid. Returning null.`
-      );
       assets[key] = null;
       continue;
     }
-
-    // For keys that end with "_img", they are definitely image assets
-    // Validate that the value is a valid URL/path, regardless of asset_type in database
     const isImageKey = key.toLowerCase().endsWith("_img") || key.toLowerCase().includes("image");
-
-    if (isImageKey && value) {
-      if (!isValidImagePath(value)) {
-        console.warn(
-          `[loadAssets] ⚠️ Image asset "${key}" has invalid path: "${value}". Expected URL starting with /, http://, or https://. Returning null.`
-        );
-        assets[key] = null;
-        continue;
-      }
+    if (
+      (isImageKey || asset?.asset_type?.toUpperCase() === "IMAGE") &&
+      value &&
+      !isValidImagePath(value)
+    ) {
+      assets[key] = null;
+      continue;
     }
-
-    // Also validate if asset_type is explicitly IMAGE
-    if (asset?.asset_type?.toUpperCase() === "IMAGE" && value) {
-      if (!isValidImagePath(value)) {
-        console.warn(
-          `[loadAssets] ⚠️ Asset "${key}" (type: IMAGE) has invalid image path: "${value}". Expected URL starting with /, http://, or https://. Returning null.`
-        );
-        assets[key] = null;
-        continue;
-      }
-    }
-
     assets[key] = value;
   }
 
   return assets;
 }
 
-/**
- * Get a single asset value
- * IMPORTANT: Only returns valid image URLs, filters out key strings
- */
 export async function getAssetValue(key: string): Promise<string | null> {
   const { data: asset } = await getSiteConfigByKey(key);
-  // site_assets table uses 'value' column
   const value = asset?.value || null;
-
-  // CRITICAL: If value is the key itself (invalid), return null instead
-  if (value === key) {
-    console.warn(
-      `[getAssetValue] Asset key "${key}" has value equal to key itself. This is invalid. Returning null.`
-    );
+  if (value === key) return null;
+  const isImageKey = key.toLowerCase().endsWith("_img") || key.toLowerCase().includes("image");
+  if (
+    (isImageKey || asset?.asset_type?.toUpperCase() === "IMAGE") &&
+    value &&
+    !isValidImagePath(value)
+  ) {
     return null;
   }
-
-  // For keys that end with "_img", they are definitely image assets
-  // Validate that the value is a valid URL/path, regardless of asset_type in database
-  const isImageKey = key.toLowerCase().endsWith("_img") || key.toLowerCase().includes("image");
-
-  if (isImageKey && value) {
-    if (!isValidImagePath(value)) {
-      console.warn(
-        `[getAssetValue] Image asset "${key}" has invalid path: "${value}". Expected URL starting with /, http://, or https://. Returning null.`
-      );
-      return null;
-    }
-  }
-
-  // Also validate if asset_type is explicitly IMAGE
-  if (asset?.asset_type?.toUpperCase() === "IMAGE" && value) {
-    if (!isValidImagePath(value)) {
-      console.warn(
-        `[getAssetValue] Asset "${key}" (type: IMAGE) has invalid image path: "${value}". Expected URL starting with /, http://, or https://. Returning null.`
-      );
-      return null;
-    }
-  }
-
   return value;
 }

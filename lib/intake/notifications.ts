@@ -1,6 +1,12 @@
 import { SITE_URL } from "@/lib/site";
 import { findDmfPoolCandidateById } from "@/lib/candidates/dmf-pool-data";
 import {
+  claimNotificationBatch,
+  claimNotificationRetry,
+  finishNotification,
+  listPendingNotificationIdsForSubmission,
+} from "@/lib/db/intake";
+import {
   appointmentAutoReplyTemplate,
   contactAutoReplyTemplate,
   profileInquiryAutoReplyTemplate,
@@ -9,7 +15,6 @@ import { mailSender, teamRecipient, telegramConfig } from "@/lib/email/routing";
 import { getMailTransporter } from "@/lib/email/transporter";
 import { isNotificationDeliveryEnabled } from "@/lib/env/runtime";
 import { escapeHtml, escapeHtmlWithBreaks } from "@/lib/sanitize";
-import { createIntakeClient } from "@/lib/supabase/intake";
 import { candidateReferenceSchema } from "@/lib/validations/hiring";
 import "server-only";
 import { z } from "zod";
@@ -62,7 +67,6 @@ export async function deliverNotification(job: Job): Promise<DeliveryResult> {
     if (job.channel === "telegram") {
       const telegram = telegramConfig();
       if (!telegram) return { status: "skipped", error: "telegram_not_configured" };
-      // Plain text; the notification links to the admin instead of forwarding private chat text.
       const response = await fetch(`https://api.telegram.org/bot${telegram.token}/sendMessage`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -103,7 +107,6 @@ export async function deliverNotification(job: Job): Promise<DeliveryResult> {
       messageId: `<${job.id}@dmf-talents.de>`,
       html,
     });
-    // Acceptance of some other address is not acceptance of the intended recipient.
     return result.accepted?.some(
       (address: string | { address: string }) =>
         (typeof address === "string" ? address : address.address).toLowerCase() ===
@@ -117,36 +120,23 @@ export async function deliverNotification(job: Job): Promise<DeliveryResult> {
 }
 
 export async function dispatchNotification(id: string, manual = false) {
-  const db = createIntakeClient();
-  const { data, error } = await db.rpc("dmf_claim_notification_retry", {
-    p_id: id,
-    p_manual: manual,
-  });
-  if (error) throw new Error("Notification claim failed");
+  const data = await claimNotificationRetry(id, manual);
   if (!data) return null;
   return finishClaimedNotification(data);
 }
 
 async function finishClaimedNotification(data: unknown) {
-  const db = createIntakeClient();
   const job = jobSchema.parse(data);
   const result = await deliverNotification(job);
-  const { data: recorded, error: saveError } = await db.rpc("dmf_finish_notification", {
-    p_id: job.id,
-    p_attempt_token: job.attemptToken,
-    p_status: result.status,
-    p_error: result.error,
-  });
-  if (saveError || !recorded) throw new Error("Delivery result could not be recorded");
+  const recorded = await finishNotification(job.id, job.attemptToken, result.status, result.error);
+  if (!recorded) throw new Error("Delivery result could not be recorded");
   if (result.status === "failed") notificationLog("delivery_failed", job.id, result.error);
   return result;
 }
 
 export async function dispatchNotificationBatch() {
   if (!isNotificationDeliveryEnabled()) throw new Error("Notification worker disabled");
-  const db = createIntakeClient();
-  const { data, error } = await db.rpc("dmf_claim_notification_batch");
-  if (error) throw new Error("Notification batch claim failed");
+  const data = await claimNotificationBatch();
   const jobs = z.array(jobSchema).max(3).parse(data);
   const results = await Promise.allSettled(jobs.map(finishClaimedNotification));
   const summary = { processed: jobs.length, sent: 0, failed: 0, skipped: 0, errors: 0 };
@@ -161,12 +151,7 @@ export async function dispatchNotificationBatch() {
 }
 
 export async function dispatchSubmission(id: string) {
-  const db = createIntakeClient();
-  const { data, error } = await db
-    .from("notification_deliveries")
-    .select("id")
-    .eq("submission_id", id)
-    .eq("status", "pending");
-  if (error) throw new Error("Notification jobs could not be loaded");
-  await Promise.all((data ?? []).map((job) => dispatchNotification(job.id)));
+  if (!isNotificationDeliveryEnabled()) return;
+  const ids = await listPendingNotificationIdsForSubmission(id);
+  await Promise.all(ids.map((jobId) => dispatchNotification(jobId)));
 }

@@ -15,15 +15,21 @@ Dùng `wrangler.jsonc` làm nguồn cấu hình cho Worker `dmf-talents`. Lệnh
 | Website, bộ nhớ đệm, chống bot | Workers, Workers Assets, Images, R2, Durable Objects, Turnstile và Rate Limiting.                                                                                                                                                                                 |
 | Liên hệ và đặt hẹn             | `/termin` nhận yêu cầu hẹn. Nhân viên xác nhận giờ sau. `APPOINTMENT_EMAIL` áp dụng cho yêu cầu hẹn và phỏng vấn ở khu vực doanh nghiệp. Nếu chưa có, hệ thống dùng `CONTACT_EMAIL`. Hộp thư nhận do Zoho quản lý.                                                |
 | Thư giao dịch                  | `DMF_MAIL_PROVIDER=cloudflare` dùng `DMF_EMAIL`. Giữ địa chỉ gửi `SMTP_FROM` khớp danh sách cho phép. Không đổi MX của tên miền chính khi cấu hình gửi thư. Tắt lưu bản xem trước nội dung thư. Không gửi tiếp qua Telegram hoặc Resend nếu có lỗi.               |
-| Gửi lại                        | Workers Cron gọi Worker nội bộ mỗi 5 phút qua `WORKER_SELF_REFERENCE` và `DMF_OPS_TOKEN`. Hàng đợi Postgres áp dụng cho các form tiếp nhận. Thông báo từ cổng học viên và khu vực doanh nghiệp gửi trực tiếp, chưa có hàng đợi riêng.                             |
+| Gửi lại                        | Workers Cron gọi Worker nội bộ mỗi 5 phút qua `WORKER_SELF_REFERENCE` và `DMF_OPS_TOKEN`. Hàng đợi D1 áp dụng cho các form tiếp nhận. Thông báo từ cổng học viên và khu vực doanh nghiệp gửi trực tiếp, chưa có hàng đợi riêng.                                   |
 | AI                             | `DMF_AI_PROVIDER=workers-ai` dùng binding `AI` cho chatbot, tuyển dụng, ghép hồ sơ, lộ trình, ROI, quản trị, viết blog và văn bản học viên. Khi lỗi, không chuyển dữ liệu sang mô hình khác. Tài liệu scan chỉ được kiểm tra định dạng và chuyển cho người duyệt. |
 | Hình ảnh                       | `DMF_UPLOAD_PROVIDER=r2` và `DMF_PUBLIC_MEDIA` cho ảnh bìa, giao diện và ảnh đại diện công khai. Ảnh gợi ý lấy từ thư viện bài viết đã xuất bản. Không đưa tài liệu học viên vào bucket công khai.                                                                |
 | Theo dõi                       | Workers Logs, Traces và Analytics Engine thay GA4 và Sentry trong ứng dụng. `CF_ANALYTICS_API_TOKEN` dùng cho báo cáo. Lịch sử cũ ở dịch vụ cũ.                                                                                                                   |
 | Hủy nhận thư                   | Workers KV lưu yêu cầu qua `UNSUBSCRIBES_KV`. Webhook đồng bộ ngoài không cấu hình trên production.                                                                                                                                                               |
 
+## Dữ liệu và đăng nhập
+
+- Worker đọc và ghi qua `DMF_DB` trên D1 tại EU. Tài khoản và phiên được kiểm tra trên máy chủ. Đăng nhập lại sau khi chuyển đổi, dùng mật khẩu hiện có. Phiên cũ và liên kết đăng nhập cũ không được chuyển. Thư xác nhận và đặt lại mật khẩu đi qua `DMF_EMAIL`.
+- `DMF_PRIVATE_MEDIA` sử dụng bucket R2 riêng tại EU. Người dùng cần phiên hợp lệ, quyền đọc và chữ ký có thời hạn. Đặt `DMF_AUTH_SECRET` trong Workers Secrets. Không công khai bucket này. Ảnh công khai dùng `DMF_PUBLIC_MEDIA`.
+- Dùng `npx wrangler d1 migrations list DMF_DB --remote` để kiểm tra lịch sử lược đồ. Thử các thay đổi với `npx wrangler d1 migrations apply DMF_DB --local` trước khi áp dụng lên D1 thật. Không chạy lại script nhập cũ trên cơ sở dữ liệu đang hoạt động.
+- Các script nội dung Python dùng `scripts/dmf_d1.py` với phiên Wrangler hoặc `CLOUDFLARE_API_TOKEN`. Kiểm tra dữ liệu đầu vào trước khi chạy `sync-to-d1.py` hoặc `sync-phase13-to-d1.py` vì các lệnh này có thể xuất bản bài viết.
+
 ## Phụ thuộc còn lại
 
-- Supabase quản lý tài khoản, phiên, phân quyền, Postgres, thông báo chờ gửi và tài liệu riêng có URL ký hạn. Thư của Supabase Auth thuộc cấu hình xác thực riêng. Cần kiểm chứng phân quyền theo người dùng, tính nguyên tử, chống gửi trùng, sao lưu và khôi phục trước khi thay thế. Không dùng chung cơ sở dữ liệu D1 của ứng dụng khác.
 - YouTube cung cấp video ngoài sau khi người xem đồng ý. OpenStreetMap cấp bản đồ tương tác. Các liên kết tìm kiếm và tác vụ IndexNow vẫn dùng hệ thống của công cụ tìm kiếm.
 - GitHub lưu mã và chạy CI. Sau khi CI trên main thành công, workflow triển khai OpenNext lên Workers. Vercel không tham gia quy trình này.
 
@@ -31,4 +37,6 @@ Dùng `wrangler.jsonc` làm nguồn cấu hình cho Worker `dmf-talents`. Lệnh
 
 Chạy `npm run lint`, `npm run type-check`, `npm test`, `npm run test:smoke` và `npm run cf:build`. Kiểm tra trang hẹn, một câu hỏi chatbot không chứa dữ liệu cá nhân, quyền truy cập trang quản trị và địa chỉ ảnh R2. Đối chiếu hoạt động Cron trong Workers Logs. Không phát lại yêu cầu thật để kiểm thử.
 
-Nếu cần phục hồi, chọn phiên bản Worker đã kiểm chứng trong Deployments và hoàn tác thay đổi tương ứng trong Git. Phiên bản cũ có thể cần các biến hoặc khóa cũ. Giữ bản gốc ảnh trong thời gian chuyển đổi. Khi khôi phục liên kết ảnh, chỉ đổi các dòng vẫn trỏ đến đúng bản sao đã đối chiếu. Không phát lại thư đã được chấp nhận gửi.
+Sao lưu D1 bằng `npx wrangler d1 export DMF_DB --remote --output=<tệp-riêng.sql>` trên ổ mã hóa, ngoài Git, với quyền đọc riêng. Bản xuất có dữ liệu riêng và thông tin xác thực đã băm. Thử nạp vào SQLite trống, kiểm tra `PRAGMA integrity_check`, `PRAGMA foreign_key_check`, số dòng, nội dung và đối chiếu tệp R2 riêng biệt. Công cụ sao lưu PostgreSQL cũ chỉ áp dụng cho kho lưu trữ trước chuyển đổi.
+
+Để phục hồi ứng dụng, ưu tiên phiên bản Worker đã kiểm thử với D1. Nếu phục hồi dữ liệu, tạo bản sao trước, kiểm tra trên cơ sở dữ liệu tách biệt và đối chiếu thay đổi từ sau thời điểm sao lưu. Giữ nguyên trạng thái thư đã gửi để tránh gửi lặp. Không bật lại khóa Supabase cũ đã bị lộ. Nếu buộc phải dùng bản PostgreSQL, cần khóa mới, cấu hình kết nối tương thích và đồng bộ phần phát sinh trước khi mở lại chức năng ghi.

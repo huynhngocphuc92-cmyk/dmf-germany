@@ -6,7 +6,7 @@ import { Bell, LogOut, Loader2, UserIcon, Menu } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { signOut } from "@/app/login/actions";
 import { useLanguage } from "@/components/providers/LanguageProvider";
-import type { User } from "@supabase/supabase-js";
+import type { AppUser as User } from "@/lib/auth/types";
 
 // ============================================
 // LOGOUT BUTTON

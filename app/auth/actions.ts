@@ -1,9 +1,9 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { createClient } from "@/utils/supabase/server";
 import { isAdminUser } from "@/lib/auth/admin-policy";
-import { SITE_URL } from "@/lib/site";
+import { requestPasswordReset, updateUserPassword } from "@/lib/auth/service";
+import { getSessionUser } from "@/lib/auth/session";
 
 export async function requestPasswordResetAction(formData: FormData): Promise<{
   success: boolean;
@@ -19,12 +19,8 @@ export async function requestPasswordResetAction(formData: FormData): Promise<{
   }
 
   try {
-    const supabase = await createClient();
-    const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${SITE_URL}/auth/callback?next=/auth/reset-password`,
-    });
-
-    if (error) {
+    const res = await requestPasswordReset(email);
+    if (!res.success) {
       return {
         success: false,
         error:
@@ -68,11 +64,7 @@ export async function updatePasswordAction(formData: FormData): Promise<{
   }
 
   try {
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
+    const user = await getSessionUser();
     if (!user || user.is_anonymous) {
       return {
         success: false,
@@ -81,15 +73,16 @@ export async function updatePasswordAction(formData: FormData): Promise<{
       };
     }
 
-    const { error } = await supabase.auth.updateUser({ password });
-    if (error) {
+    const updated = await updateUserPassword(user.id, password);
+    if (!updated) {
       return {
         success: false,
-        error: error.message,
+        error: "Passwort konnte nicht aktualisiert werden. / Không thể cập nhật mật khẩu.",
       };
     }
 
-    const isEmployer = user.user_metadata?.account_type === "employer";
+    const isEmployer =
+      user.account_type === "employer" || user.user_metadata?.account_type === "employer";
     let destination = "/portal";
     if (isAdminUser(user)) {
       destination = "/admin";

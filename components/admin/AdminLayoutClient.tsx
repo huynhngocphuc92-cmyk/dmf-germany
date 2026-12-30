@@ -4,7 +4,7 @@ import { useState, useEffect } from "react";
 import { AdminSidebar } from "./AdminSidebar";
 import { AdminHeader } from "./AdminHeader";
 import { cn } from "@/lib/utils";
-import type { User } from "@supabase/supabase-js";
+import type { AppUser as User } from "@/lib/auth/types";
 
 // ============================================
 // ADMIN LAYOUT CLIENT COMPONENT

@@ -3,7 +3,7 @@
 DMF TALENTS - ULTRA DEEP QUALITY CONTROL (QC) AUDIT
 ===================================================
 Exhaustive verification of the entire DMF blog and web ecosystem:
-1. Supabase database records (74 posts):
+1. Cloudflare D1 database records (74 posts):
    - Status, slug formatting & uniqueness
    - Title, Meta Title, Meta Description lengths & quality
    - Excerpt presence & validity
@@ -32,8 +32,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from PIL import Image
 
-SUPABASE_URL = "https://iihprcuhmilmymlbktpy.supabase.co"
-SERVICE_ROLE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImlpaHByY3VobWlsbXltbGJrdHB5Iiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc2NzYwNTk4MiwiZXhwIjoyMDgzMTgxOTgyfQ.JbraSUKjSW4iN1FV-bvBfL1CO943dk29ThQcD3ya0vQ"
+import dmf_d1
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 PUB_DIR = ROOT_DIR / "public"
@@ -93,18 +92,13 @@ def run_ultra_qc():
     stats = {}
 
     # ---------------------------------------------------------
-    # STEP 1: FETCH ALL POSTS FROM SUPABASE
+    # STEP 1: FETCH ALL POSTS FROM D1
     # ---------------------------------------------------------
-    print("▶ [1/6] Fetching and verifying database records from Supabase...")
-    req = urllib.request.Request(
-        f"{SUPABASE_URL}/rest/v1/posts?select=id,slug,title,excerpt,content,cover_image,meta_title,meta_description,status,published_at,created_at,updated_at,author_id&order=published_at.desc",
-        headers={"apikey": SERVICE_ROLE_KEY, "Authorization": f"Bearer {SERVICE_ROLE_KEY}"}
-    )
+    print("▶ [1/6] Fetching and verifying database records from Cloudflare D1...")
     try:
-        with urllib.request.urlopen(req) as resp:
-            posts = json.loads(resp.read().decode("utf-8"))
+        posts = dmf_d1.posts()
     except Exception as e:
-        print(f"FATAL: Failed to query Supabase posts: {e}")
+        print(f"FATAL: Failed to query Cloudflare D1 posts: {e}")
         sys.exit(1)
 
     stats["total_posts"] = len(posts)
@@ -382,7 +376,7 @@ def run_ultra_qc():
     else:
         sitemap_code = sitemap_file.read_text(encoding="utf-8")
         if "getPublishedPosts" in sitemap_code and "encodeURIComponent(post.slug)" in sitemap_code:
-            print("   ✓ app/sitemap.ts dynamically exports all published Supabase posts.")
+            print("   ✓ app/sitemap.ts dynamically exports all published Cloudflare D1 posts.")
         else:
             warnings.append("app/sitemap.ts may not be including published posts dynamically.")
 

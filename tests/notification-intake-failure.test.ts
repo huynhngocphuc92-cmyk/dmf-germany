@@ -1,15 +1,13 @@
 import { expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ after: vi.fn(), dispatch: vi.fn(), rpc: vi.fn() }));
+const mocks = vi.hoisted(() => ({ after: vi.fn(), dispatch: vi.fn(), receiveIntake: vi.fn() }));
 vi.mock("server-only", () => ({}));
 vi.mock("next/server", async (original) => ({
   ...(await original<typeof import("next/server")>()),
   after: mocks.after,
 }));
 vi.mock("@/lib/intake/notifications", () => ({ dispatchSubmission: mocks.dispatch }));
-vi.mock("@/lib/supabase/intake", () => ({
-  createIntakeClient: () => ({
-    rpc: (...args: unknown[]) => ({ abortSignal: () => mocks.rpc(...args) }),
-  }),
+vi.mock("@/lib/db/intake", () => ({
+  receiveIntake: mocks.receiveIntake,
 }));
 vi.mock("@/lib/rate-limit", () => ({
   checkRateLimit: async () => ({ success: true }),
@@ -18,11 +16,12 @@ vi.mock("@/lib/rate-limit", () => ({
 }));
 import { NextRequest } from "next/server";
 import { acceptIntake } from "@/lib/intake/route";
+
 it.each(["contact", "hiring", "lead"] as const)(
   "preserves successful %s acceptance and logs safely when deferred delivery fails",
   async (route) => {
     mocks.after.mockClear();
-    mocks.rpc.mockResolvedValue({ data: { duplicate: false }, error: null });
+    mocks.receiveIntake.mockResolvedValue({ duplicate: false });
     mocks.dispatch.mockRejectedValue(new Error("secret=private-provider-error"));
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const id = "10000000-0000-4000-8000-000000000001";

@@ -1,20 +1,18 @@
 import { readJsonBody } from "@/lib/intake/body";
+import { DbConstraintError } from "@/lib/db/d1";
 import { acceptIntake } from "@/lib/intake/route";
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  rpc: vi.fn(),
+  receiveIntake: vi.fn(),
   rate: vi.fn(),
   after: vi.fn(),
   dispatch: vi.fn(),
-  mail: vi.fn(),
 }));
 vi.mock("server-only", () => ({}));
-vi.mock("@/lib/supabase/intake", () => ({
-  createIntakeClient: () => ({
-    rpc: (...args: unknown[]) => ({ abortSignal: () => mocks.rpc(...args) }),
-  }),
+vi.mock("@/lib/db/intake", () => ({
+  receiveIntake: mocks.receiveIntake,
 }));
 vi.mock("@/lib/rate-limit", () => ({
   checkRateLimit: mocks.rate,
@@ -26,6 +24,7 @@ vi.mock("next/server", async (original) => ({
   after: mocks.after,
 }));
 vi.mock("@/lib/intake/notifications", () => ({ dispatchSubmission: mocks.dispatch }));
+
 const body = {
   name: "Test Employer",
   email: "test@example.invalid",
@@ -40,20 +39,22 @@ function request(value: unknown = body, key = id) {
     body: JSON.stringify(value),
   });
 }
+
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.rate.mockResolvedValue({ success: true, remaining: 4, resetIn: 60 });
-  mocks.rpc.mockResolvedValue({ data: { duplicate: false }, error: null });
+  mocks.receiveIntake.mockResolvedValue({ duplicate: false });
 });
 
 describe("durable request acceptance", () => {
   it("does not report success or schedule a notification when persistence fails", async () => {
-    mocks.rpc.mockResolvedValue({ data: null, error: { code: "08006" } });
+    mocks.receiveIntake.mockRejectedValue(new Error("D1 offline"));
     const result = await acceptIntake(request(), "contact");
     expect(result.status).toBe(503);
     expect((await result.json()).success).toBe(false);
     expect(mocks.after).not.toHaveBeenCalled();
   });
+
   it("acknowledges a durable write before dispatch; pending jobs survive a provider failure", async () => {
     const result = await acceptIntake(request(), "contact");
     expect(result.status).toBe(200);
@@ -63,21 +64,24 @@ describe("durable request acceptance", () => {
     await mocks.after.mock.calls[0][0]();
     expect(mocks.dispatch).toHaveBeenCalledWith(id);
   });
+
   it("does not dispatch again for an identical retry", async () => {
-    mocks.rpc.mockResolvedValue({ data: { duplicate: true }, error: null });
+    mocks.receiveIntake.mockResolvedValue({ duplicate: true });
     expect((await acceptIntake(request(), "contact")).status).toBe(200);
     expect(mocks.after).not.toHaveBeenCalled();
   });
+
   it("rejects conflicting reuse, unavailable profiles and backend failures", async () => {
     for (const [code, status] of [
       ["23505", 409],
       ["P0002", 400],
-      ["XX000", 503],
+      ["22023", 503],
     ] as const) {
-      mocks.rpc.mockResolvedValue({ error: { code }, data: null });
+      mocks.receiveIntake.mockRejectedValue(new DbConstraintError(code, "constraint"));
       expect((await acceptIntake(request(), "contact")).status).toBe(status);
     }
   });
+
   it("validates consent, body, profile IDs and idempotency IDs before persistence", async () => {
     for (const req of [
       request({ ...body, privacy: false }),
@@ -85,19 +89,21 @@ describe("durable request acceptance", () => {
       request(body, "invalid"),
     ])
       expect((await acceptIntake(req, "contact")).status).toBe(400);
-    expect(mocks.rpc).not.toHaveBeenCalled();
+    expect(mocks.receiveIntake).not.toHaveBeenCalled();
   });
+
   it("returns retry guidance when the shared limit is exhausted", async () => {
     mocks.rate.mockResolvedValue({ success: false, resetIn: 25 });
     const result = await acceptIntake(request(), "contact");
     expect(result.status).toBe(429);
     expect(result.headers.get("retry-after")).toBe("25");
-    expect(mocks.rpc).not.toHaveBeenCalled();
+    expect(mocks.receiveIntake).not.toHaveBeenCalled();
   });
+
   it("fails closed when the limiter is unavailable", async () => {
     mocks.rate.mockRejectedValue(new Error("offline"));
     expect((await acceptIntake(request(), "contact")).status).toBe(503);
-    expect(mocks.rpc).not.toHaveBeenCalled();
+    expect(mocks.receiveIntake).not.toHaveBeenCalled();
   });
 });
 
@@ -137,18 +143,18 @@ it("accepts hiring intent and profile context without allowing an owner or statu
   );
   expect(result.status).toBe(200);
   expect(await result.json()).toMatchObject({ requestId: id, saved: true });
-  expect(mocks.rpc).toHaveBeenCalledWith("dmf_receive_intake", {
-    p_id: id,
-    p_kind: "profile",
-    p_payload: expect.objectContaining({
+  expect(mocks.receiveIntake).toHaveBeenCalledWith(
+    id,
+    "profile",
+    expect.objectContaining({
       requestPurpose: "hiring",
       company: "Fixture Works",
       service: "azubi",
       candidateId: id,
       headcount: 2,
       sourcePath: "/services/azubi",
-    }),
-  });
-  expect(mocks.rpc.mock.calls[0][1].p_payload).not.toHaveProperty("assignedTo");
-  expect(mocks.rpc.mock.calls[0][1].p_payload).not.toHaveProperty("status");
+    })
+  );
+  expect(mocks.receiveIntake.mock.calls[0][2]).not.toHaveProperty("assignedTo");
+  expect(mocks.receiveIntake.mock.calls[0][2]).not.toHaveProperty("status");
 });

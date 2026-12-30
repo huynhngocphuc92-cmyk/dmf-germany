@@ -185,9 +185,9 @@ export const TRANSLATIONS = {
           },
           thirdParty: {
             title: "5. Auftragsverarbeiter, Drittanbieter-Tools und Drittlandtransfer",
-            hostingTitle: "Hosting (Cloudflare, Inc.) & Cloud-Datenbank (Supabase Inc.)",
+            hostingTitle: "Hosting und Datenverarbeitung bei Cloudflare",
             hostingText:
-              "Cloudflare Workers stellt die Website bereit. Cloudflare R2 speichert öffentliche Medien. Supabase verarbeitet Anmeldungen, Anfragen und geschützte Dokumente. Der Datenbankstandort des Projekts ist Mumbai, Indien.",
+              "Cloudflare Workers betreibt die Website und verwaltet die Anmeldung. Cloudflare D1 speichert Kontodaten und Anfragen in der EU. Cloudflare R2 speichert öffentliche Medien und hält geschützte Dokumente in einem separaten, privaten Speicher in der EU.",
             analyticsTitle: "Statistik mit Cloudflare Analytics Engine",
             analyticsText:
               "Für den technischen Betrieb erfassen wir unter anderem Seitengruppe, Antwortzeit und Fehlerstatus. Mit Ihrer Einwilligung zählen wir zusätzlich erfolgreiche Anfragen nach Formularart. Die Statistik enthält keine Formularinhalte. Ihre Auswahl können Sie im Seitenende ändern.",
@@ -1406,9 +1406,9 @@ export const TRANSLATIONS = {
           },
           thirdParty: {
             title: "5. Processors, Third-Party Tools and International Data Transfers",
-            hostingTitle: "Hosting (Cloudflare, Inc.) & Cloud Database (Supabase Inc.)",
+            hostingTitle: "Hosting and data processing by Cloudflare",
             hostingText:
-              "Cloudflare Workers serves the website. Cloudflare R2 stores public media. Supabase handles sign-in, requests and private documents. The project database is in Mumbai, India.",
+              "Cloudflare Workers runs the website and handles sign-in. Cloudflare D1 stores account data and inquiries in the EU. Cloudflare R2 stores public media and keeps private documents in a separate, restricted bucket in the EU.",
             analyticsTitle: "Cloudflare Analytics Engine statistics",
             analyticsText:
               "Operational metrics include route group, response time and error status. With your consent we also count successful submissions by form type. These metrics exclude form contents. You can change your preferences in the footer.",
@@ -2615,9 +2615,9 @@ export const TRANSLATIONS = {
           },
           thirdParty: {
             title: "5. Đơn vị Xử lý Dữ liệu, Công cụ Bên thứ ba & Chuyển dữ liệu Quốc tế",
-            hostingTitle: "Hosting (Cloudflare, Inc.) & Cơ sở dữ liệu Đám mây (Supabase Inc.)",
+            hostingTitle: "Lưu trữ và xử lý dữ liệu trên Cloudflare",
             hostingText:
-              "Cloudflare Workers vận hành website. Cloudflare R2 lưu nội dung đa phương tiện công khai. Supabase xử lý đăng nhập, yêu cầu và tài liệu riêng. Cơ sở dữ liệu của dự án đặt tại Mumbai, Ấn Độ.",
+              "Cloudflare Workers vận hành website và xử lý đăng nhập. Cloudflare D1 lưu thông tin tài khoản và yêu cầu tại EU. Cloudflare R2 lưu hình ảnh công khai và dành một kho riêng tại EU cho tài liệu cần bảo vệ.",
             analyticsTitle: "Thống kê với Cloudflare Analytics Engine",
             analyticsText:
               "Số liệu vận hành gồm nhóm trang, thời gian phản hồi và trạng thái lỗi. Khi bạn đồng ý, chúng tôi đếm thêm lượt gửi thành công theo loại biểu mẫu. Số liệu này không chứa nội dung biểu mẫu. Bạn có thể thay đổi lựa chọn ở cuối trang.",

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Comprehensive Deep QC Audit for DMF Blog & Website:
-1. All 62 Supabase posts:
+1. All 62 Cloudflare D1 posts:
    - Slug uniqueness & formatting
    - Cover uniqueness, file existence, aspect ratio, photographic verification
    - Zero in-body duplicate covers
@@ -19,8 +19,7 @@ import urllib.request
 from pathlib import Path
 from PIL import Image
 
-SUPABASE_URL = "https://iihprcuhmilmymlbktpy.supabase.co"
-SERVICE_ROLE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImlpaHByY3VobWlsbXltbGJrdHB5Iiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc2NzYwNTk4MiwiZXhwIjoyMDgzMTgxOTgyfQ.JbraSUKjSW4iN1FV-bvBfL1CO943dk29ThQcD3ya0vQ"
+import dmf_d1
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 PUB_DIR = BASE_DIR / "public"
@@ -31,12 +30,8 @@ def run_audit():
     print("==================================================\n")
 
     # Fetch all published posts
-    req = urllib.request.Request(
-        f"{SUPABASE_URL}/rest/v1/posts?select=id,slug,title,cover_image,content,meta_title,meta_description,status,published_at&order=published_at.desc",
-        headers={"apikey": SERVICE_ROLE_KEY, "Authorization": f"Bearer {SERVICE_ROLE_KEY}"}
-    )
-    posts = json.loads(urllib.request.urlopen(req).read().decode())
-    print(f"Loaded {len(posts)} posts from Supabase database.\n")
+    posts = dmf_d1.posts()
+    print(f"Loaded {len(posts)} posts from Cloudflare D1 database.\n")
 
     errors = []
     warnings = []
@@ -143,7 +138,7 @@ def run_audit():
     if sitemap_route.exists():
         sitemap_code = sitemap_route.read_text(encoding="utf-8")
         if "getPublishedPosts" not in sitemap_code and "posts" not in sitemap_code:
-            warnings.append("app/sitemap.ts might not be dynamically querying published posts from Supabase!")
+            warnings.append("app/sitemap.ts might not be dynamically querying published posts from Cloudflare D1!")
 
     # REPORT RESULTS
     print("--------------------------------------------------")

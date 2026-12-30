@@ -1,7 +1,7 @@
-import { createAdminClient } from "@/lib/auth/admin";
 import Link from "next/link";
-import { cloudflareMailEnabled } from "@/lib/cloudflare/services";
 import { z } from "zod";
+import { requireAdmin } from "@/lib/auth/admin";
+import { listNotificationDeliveries } from "@/lib/db/intake";
 import { RetryButton } from "./retry-button";
 
 const rowSchema = z.object({
@@ -43,21 +43,20 @@ export default async function NotificationsPage({
   const all = params.view === "all";
   const page = Math.max(1, Math.min(10000, Number.parseInt(params.page || "1", 10) || 1));
   const pageSize = 50;
-  const db = await createAdminClient();
-  let query = db
-    .from("notification_deliveries")
-    .select("id,submission_id,channel,status,attempts,last_error,updated_at", { count: "exact" });
-  if (!all) {
-    query = query.neq("status", "sent");
-    if (cloudflareMailEnabled()) query = query.neq("channel", "telegram");
+  await requireAdmin();
+  let rows: unknown[] = [];
+  let total = 0;
+  let loadError = false;
+  try {
+    const res = await listNotificationDeliveries({ includeSent: all, page, pageSize });
+    rows = res.rows;
+    total = res.total;
+  } catch {
+    loadError = true;
   }
-  const { data, error, count } = await query
-    .order("updated_at", { ascending: false })
-    .order("id")
-    .range((page - 1) * pageSize, page * pageSize - 1);
   const pageUrl = (number: number) =>
     `/admin/notifications?view=${all ? "all" : "open"}&page=${number}`;
-  const parsed = z.array(rowSchema).safeParse(data);
+  const parsed = z.array(rowSchema).safeParse(rows);
   return (
     <div className="space-y-6 p-6">
       <h1 className="text-2xl font-bold">Benachrichtigungen</h1>
@@ -81,12 +80,10 @@ export default async function NotificationsPage({
           Alle Zustellungen
         </Link>
       </nav>
-      {error || !parsed.success ? (
+      {loadError || !parsed.success ? (
         <p role="alert" className="text-red-700">
           Benachrichtigungen konnten nicht geladen werden.
         </p>
-      ) : parsed.data.length === 0 ? (
-        <p>Noch keine Benachrichtigungen.</p>
       ) : parsed.data.length === 0 ? (
         <p role="status">Keine Zustellungen in dieser Ansicht.</p>
       ) : (
@@ -145,7 +142,7 @@ export default async function NotificationsPage({
             Zurück
           </Link>
         )}
-        {(count || 0) > page * pageSize && (
+        {total > page * pageSize && (
           <Link className="underline" href={pageUrl(page + 1)}>
             Weiter
           </Link>

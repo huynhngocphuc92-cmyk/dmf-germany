@@ -2,10 +2,10 @@
 /* eslint-disable @typescript-eslint/no-require-imports, no-console */
 
 /**
- * Fetch the logo URL from Supabase and save it to public/logo.png
+ * Fetch the logo URL from Cloudflare D1 and save it to public/logo.png
  *
  * Usage:
- * 1. Ensure SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are available
+ * 1. Ensure Wrangler credentials are available
  * 2. Run: node copy-logo-from-db.js
  */
 
@@ -71,58 +71,24 @@ function downloadFile(url, destPath) {
 }
 
 /**
- * Read the logo URL from Supabase.
+ * Read the logo URL from Cloudflare D1.
  */
 async function getLogoUrlFromDatabase() {
-  try {
-    // Import Supabase dynamically because this script is CommonJS.
-    const { createClient } = require("@supabase/supabase-js");
-
-    // Read credentials from environment variables.
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
-    const supabaseKey =
-      process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-    if (!supabaseUrl || !supabaseKey) {
-      throw new Error(
-        "Missing Supabase credentials. Please set NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (or NEXT_PUBLIC_SUPABASE_ANON_KEY) environment variables."
-      );
-    }
-
-    const supabase = createClient(supabaseUrl, supabaseKey);
-
-    // Try each supported key in priority order.
-    for (const key of LOGO_KEYS) {
-      console.log(`🔍 Looking up logo key: ${key}...`);
-
-      const { data, error } = await supabase
-        .from("site_assets")
-        .select("value")
-        .eq("key", key)
-        .single();
-
-      if (error) {
-        if (error.code === "PGRST116") {
-          console.log(`   ⚠️  Key "${key}" does not exist in the database.`);
-          continue;
-        }
-        console.error(`   ✗ Query failed for key "${key}":`, error.message);
-        continue;
-      }
-
-      if (data && data.value) {
-        console.log(`   ✓ Found logo URL: ${data.value}`);
-        return data.value;
-      } else {
-        console.log(`   ⚠️  Key "${key}" exists but has no value.`);
-      }
-    }
-
-    return null;
-  } catch (err) {
-    console.error("❌ Failed to connect to Supabase:", err.message);
-    throw err;
+  const { execFileSync } = require("node:child_process");
+  const sql =
+    "SELECT key, value FROM site_assets WHERE key IN ('site_logo','header_logo','logo_url','footer_logo')";
+  const [result] = JSON.parse(
+    execFileSync(
+      path.join(__dirname, "node_modules/.bin/wrangler"),
+      ["d1", "execute", "dmf-talents-db", "--remote", "--json", "--command", sql],
+      { cwd: __dirname, encoding: "utf8" }
+    )
+  );
+  for (const key of LOGO_KEYS) {
+    const value = result.results.find((item) => item.key === key)?.value;
+    if (value) return value;
   }
+  return null;
 }
 
 /**
@@ -133,8 +99,8 @@ async function main() {
   console.log("=".repeat(60));
 
   try {
-    // 1. Resolve the logo URL from Supabase.
-    console.log("\n📥 Step 1: Reading the logo URL from Supabase...\n");
+    // 1. Resolve the logo URL from Cloudflare D1.
+    console.log("\n📥 Step 1: Reading the logo URL from Cloudflare D1...\n");
     const logoUrl = await getLogoUrlFromDatabase();
 
     if (!logoUrl) {
@@ -183,7 +149,7 @@ async function main() {
   } catch (error) {
     console.error("\n❌ Script failed:", error.message);
     console.error("\n💡 Check the following:");
-    console.error("   1. SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are configured");
+    console.error("   1. Wrangler credentials are configured");
     console.error("   2. The logo URL stored in the database is valid");
     console.error("   3. The script can write into the public/ directory\n");
     process.exit(1);

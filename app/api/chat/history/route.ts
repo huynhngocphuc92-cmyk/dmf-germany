@@ -1,18 +1,18 @@
 import { withDeadline } from "@/lib/requests/deadline";
-import { createPrivilegedAdminClient } from "@/lib/auth/admin";
+import { requireAdmin } from "@/lib/auth/admin";
 import {
   adminAuthorizationResponse,
   adminResponseHeaders,
   parseAdminPagination,
 } from "@/lib/auth/admin-http";
+import { DbConstraintError } from "@/lib/db/d1";
+import { saveChatSession } from "@/lib/db/intake";
+import { listChatSessions } from "@/lib/db/requests";
 import { InvalidBody, readJsonBody } from "@/lib/intake/body";
 import { checkRateLimit, getClientIp, RATE_LIMITS } from "@/lib/rate-limit";
-import { createIntakeClient } from "@/lib/supabase/intake";
 import { chatHistorySchema } from "@/lib/validations/public-intake";
 import { NextRequest, NextResponse } from "next/server";
 import { randomBytes } from "node:crypto";
-
-const HISTORY_WRITE_DEADLINE_MS = 3000;
 
 const OWNER_COOKIE = "dmf_chat_owner";
 
@@ -41,20 +41,16 @@ export async function POST(request: NextRequest) {
         { error: "Too many requests" },
         { status: 429, headers: { "Retry-After": String(rate.resetIn) } }
       );
-    const supabase = createIntakeClient();
-    const { data: saved, error } = await withDeadline(
-      (signal) =>
-        supabase
-          .rpc("dmf_save_chat", {
-            p_session_id: sessionId,
-            p_owner_token: ownerToken,
-            p_messages: messages,
-            p_lead_data: leadData ?? {},
-          })
-          .abortSignal(signal),
-      HISTORY_WRITE_DEADLINE_MS
+    const saved = await withDeadline(
+      () =>
+        saveChatSession({
+          sessionId,
+          ownerToken,
+          messages,
+          leadData: leadData ?? {},
+        }),
+      3000
     );
-    if (error) return NextResponse.json({ error: "Chat could not be saved" }, { status: 503 });
     if (!saved)
       return NextResponse.json({ error: "Chat session ownership required" }, { status: 403 });
     const response = NextResponse.json(
@@ -69,18 +65,17 @@ export async function POST(request: NextRequest) {
       maxAge: 60 * 60 * 24 * 30,
     });
     return response;
-  } catch {
+  } catch (error) {
+    if (error instanceof DbConstraintError) {
+      return NextResponse.json({ error: "Invalid chat history" }, { status: 400 });
+    }
     return NextResponse.json({ error: "Chat could not be saved" }, { status: 503 });
   }
 }
 
-// ============================================
-// GET CHAT HISTORY (for admin)
-// ============================================
-
 export async function GET(request: NextRequest) {
   try {
-    const supabase = await createPrivilegedAdminClient();
+    await requireAdmin();
 
     const { searchParams } = new URL(request.url);
     const pagination = parseAdminPagination(searchParams);
@@ -92,20 +87,12 @@ export async function GET(request: NextRequest) {
     }
     const { limit, offset } = pagination.data;
 
-    const { data, error, count } = await supabase
-      .from("chat_sessions")
-      .select("*", { count: "exact" })
-      .order("updated_at", { ascending: false })
-      .range(offset, offset + limit - 1);
-
-    if (error) {
-      throw error;
-    }
+    const { sessions, total } = await listChatSessions({ limit, offset });
 
     return NextResponse.json(
       {
-        sessions: data,
-        total: count,
+        sessions,
+        total,
         limit,
         offset,
       },

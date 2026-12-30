@@ -1,12 +1,13 @@
-import { withDeadline } from "@/lib/requests/deadline";
 import {
   extractTurnstileToken,
   verifyTurnstileToken,
   type TurnstileAction,
 } from "@/lib/cloudflare/turnstile";
 import { checkRateLimit, getClientIp, RATE_LIMITS } from "@/lib/rate-limit";
+import { withDeadline } from "@/lib/requests/deadline";
 import { findDmfPoolCandidateById } from "@/lib/candidates/dmf-pool-data";
-import { createIntakeClient } from "@/lib/supabase/intake";
+import { DbConstraintError } from "@/lib/db/d1";
+import { receiveIntake } from "@/lib/db/intake";
 import {
   chatLeadIntakeSchema,
   contactIntakeSchema,
@@ -23,9 +24,8 @@ import { notificationLog } from "./notification-log";
 import { dispatchSubmission } from "./notifications";
 import { hiringIntakeSchema } from "@/lib/validations/hiring";
 
-const INTAKE_WRITE_DEADLINE_MS = 10000;
-
 const responseHeaders = { "Cache-Control": "no-store" };
+
 export async function acceptIntake(
   request: NextRequest,
   route: "contact" | "profile" | "lead" | "hiring"
@@ -118,35 +118,33 @@ export async function acceptIntake(
         : route === "contact"
           ? payload.type || "contact"
           : route;
-    const id = key || randomUUID(); // Compatibility with already-open pre-release forms.
-    const db = createIntakeClient();
-    const { data, error } = await withDeadline(
-      (signal) =>
-        db
-          .rpc("dmf_receive_intake", {
-            p_id: id,
-            p_kind: kind,
-            p_payload: payload,
-          })
-          .abortSignal(signal),
-      INTAKE_WRITE_DEADLINE_MS
-    );
-    if (error) {
-      const status = error.code === "23505" ? 409 : error.code === "P0002" ? 400 : 503;
-      return NextResponse.json(
-        {
-          success: false,
-          error:
-            status === 409
-              ? "Die Anfragekennung wurde bereits verwendet. Bitte laden Sie das Formular neu."
-              : status === 400
-                ? "Dieses Kandidatenprofil ist nicht mehr verfügbar."
-                : "Anfrage konnte nicht gespeichert werden. Bitte versuchen Sie es erneut.",
-        },
-        { status, headers: responseHeaders }
+    const id = key || randomUUID();
+
+    let data: { duplicate: boolean };
+    try {
+      data = await withDeadline(
+        () => receiveIntake(id, kind, payload as Record<string, unknown>),
+        10000
       );
+    } catch (err) {
+      if (err instanceof DbConstraintError) {
+        const status = err.code === "23505" ? 409 : err.code === "P0002" ? 400 : 503;
+        return NextResponse.json(
+          {
+            success: false,
+            error:
+              status === 409
+                ? "Die Anfragekennung wurde bereits verwendet. Bitte laden Sie das Formular neu."
+                : status === 400
+                  ? "Dieses Kandidatenprofil ist nicht mehr verfügbar."
+                  : "Anfrage konnte nicht gespeichert werden. Bitte versuchen Sie es erneut.",
+          },
+          { status, headers: responseHeaders }
+        );
+      }
+      throw err;
     }
-    if (!data || typeof data.duplicate !== "boolean") throw new Error("Invalid intake receipt");
+
     if (!data.duplicate)
       after(async () => {
         try {

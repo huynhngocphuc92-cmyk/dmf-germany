@@ -1,5 +1,4 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
-import { r2UploadsEnabled, workerBindings } from "@/lib/cloudflare/services";
+import { workerBindings } from "@/lib/cloudflare/services";
 import { PUBLIC_MEDIA_BASE_URL } from "./r2-public";
 
 // Public admin images only. Never store student documents or signed URLs here.
@@ -18,50 +17,47 @@ function mediaBucket() {
   return bucket;
 }
 
-export async function uploadAdminImage(db: SupabaseClient, category: Category, file: File) {
+export async function uploadAdminImage(category: Category, file: File) {
   const ext = extensions.get(file.type);
   if (!ext || !file.size || file.size > 5 * 1024 * 1024) throw new Error("Invalid public image");
   const name = `${crypto.randomUUID()}.${ext}`;
-  if (r2UploadsEnabled()) {
-    const key = `uploads/${category}/${name}`;
-    await mediaBucket().put(key, await file.arrayBuffer(), {
-      httpMetadata: { contentType: file.type, cacheControl: "public, max-age=3600" },
-    });
-    return `${PUBLIC_MEDIA_BASE_URL}/${key}`;
-  }
-  const store = db.storage.from(category === "avatars" ? "candidates" : "images");
-  const path = category === "theme" ? `theme/${name}` : name;
-  const { error } = await store.upload(path, file, { cacheControl: "3600", upsert: false });
-  if (error) throw error;
-  return store.getPublicUrl(path).data.publicUrl;
+  const key = `uploads/${category}/${name}`;
+  await mediaBucket().put(key, await file.arrayBuffer(), {
+    httpMetadata: { contentType: file.type, cacheControl: "public, max-age=3600" },
+  });
+  return `${PUBLIC_MEDIA_BASE_URL}/${key}`;
 }
 
-// Determine ownership from the stored URL, including after a provider rollback.
+// Determine ownership from the stored URL.
 // An arbitrary URL or another category must never delete a similarly named object.
-export async function deleteAdminImage(db: SupabaseClient, category: Category, value: string) {
-  const url = new URL(value, "https://local.invalid");
+export async function deleteAdminImage(category: Category, value: string) {
+  let url: URL;
+  try {
+    url = new URL(value, "https://local.invalid");
+  } catch {
+    return false;
+  }
   if (url.search || url.hash || url.username || url.password) return false;
+  if (url.origin !== new URL(PUBLIC_MEDIA_BASE_URL).origin) return false;
   const key = url.pathname.slice(1);
-  if (
-    url.origin === new URL(PUBLIC_MEDIA_BASE_URL).origin &&
-    key.startsWith(`uploads/${category}/`)
-  ) {
+  if (key.startsWith(`uploads/${category}/`)) {
     if (!/^uploads\/[a-z]+\/[a-f0-9-]{36}\.(jpg|png|webp|gif|avif)$/.test(key)) return false;
     await mediaBucket().delete(key);
     return true;
   }
-  const project = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  if (!project || url.origin !== new URL(project).origin) return false;
-  const bucket = category === "avatars" ? "candidates" : "images";
-  const prefix = `storage/v1/object/public/${bucket}/`;
-  if (!key.startsWith(prefix)) return false;
-  const path = key.slice(prefix.length);
-  if (
-    !/^(theme\/)?[a-zA-Z0-9_-]+\.[a-zA-Z0-9]+$/.test(path) ||
-    path.startsWith("theme/") !== (category === "theme")
-  )
-    return false;
-  const { error } = await db.storage.from(bucket).remove([path]);
-  if (error) throw error;
-  return true;
+  const legacyBucket = category === "avatars" ? "candidates" : "images";
+  const legacyPrefix = `legacy/${legacyBucket}/`;
+  if (key.startsWith(legacyPrefix)) {
+    const rest = key.slice(legacyPrefix.length);
+    if (
+      rest.includes("..") ||
+      !/^(theme\/)?[a-zA-Z0-9._-]+$/.test(rest) ||
+      (category === "theme" && !rest.startsWith("theme/"))
+    ) {
+      return false;
+    }
+    await mediaBucket().delete(key);
+    return true;
+  }
+  return false;
 }

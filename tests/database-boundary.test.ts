@@ -1,161 +1,120 @@
-import { PGlite } from "@electric-sql/pglite";
-import { readFile } from "node:fs/promises";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+vi.mock("server-only", () => ({}));
+import { createTestD1 } from "./helpers/d1-test";
+import { setTestD1 } from "@/lib/db/d1";
+import { saveChatSession } from "@/lib/db/intake";
+import {
+  createAdminCandidate,
+  getPublicCandidates,
+  publishAdminCandidate,
+} from "@/lib/db/candidates";
+import { createSessionRecord } from "@/lib/auth/session";
+import { isAdminUser } from "@/lib/auth/admin-policy";
+import { NextRequest } from "next/server";
+import { getSessionUserFromRequest, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 
-let db: PGlite;
+let handle: ReturnType<typeof createTestD1>;
 const adminId = "00000000-0000-4000-8000-000000000001";
 const ordinaryId = "00000000-0000-4000-8000-000000000002";
 const tokenA = "a".repeat(64);
 const tokenB = "b".repeat(64);
 
-async function asRole(role: "anon" | "authenticated" | "postgres", id = "") {
-  await db.exec("reset role");
-  await db.query("select set_config('request.jwt.claim.sub', $1, false)", [id]);
-  if (role !== "postgres") await db.exec(`set role ${role}`);
-}
-
-beforeAll(async () => {
-  db = new PGlite();
-  await db.exec(`
-    create role anon; create role authenticated;
-    create schema auth;
-    create table auth.users (id uuid primary key, raw_app_meta_data jsonb, is_anonymous boolean default false);
-    create function auth.uid() returns uuid language sql as $$
-      select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
-    $$;
-    insert into auth.users values ('${adminId}', '{"role":"admin"}', false), ('${ordinaryId}', '{}', false);
-    create table public.candidates (
-      id uuid default gen_random_uuid() primary key, full_name text not null, profession text not null,
-      experience_years integer default 0, german_level text default 'A2', avatar_url text,
-      visa_status boolean default false, is_featured boolean default false, created_at timestamptz default now(),
-      email text, phone text, date_of_birth date, category text, notes text,
-      updated_at timestamptz default now(), video_url text
-    );
-  `);
-  await db.exec(await readFile("supabase/migrations/20240201_chatbot_tables.sql", "utf8"));
-  await db.exec(`
-    grant usage on schema public to anon, authenticated;
-    grant all on candidates, chat_sessions, leads to anon, authenticated;
-    -- Reproduce the observed broad public policies, plus the checked-in authenticated read policies.
-    alter table candidates enable row level security;
-    create policy legacy_public_candidates on candidates for select using (true);
-    create policy legacy_public_chat on chat_sessions for select to anon using (true);
-    create policy legacy_public_leads on leads for select to anon using (true);
-    insert into candidates (full_name, profession, category, email, is_featured, visa_status)
-      values ('Private Name', 'Elektriker', 'skilled', 'private@example.invalid', true, true),
-             ('Unpublished Name', 'Elektriker', 'skilled', 'unpublished@example.invalid', false, true);
-    insert into chat_sessions (session_id, messages) values ('legacy-session', '[{"content":"legacy"}]');
-    insert into leads (email, phone, notes) values ('known@example.invalid', 'original-phone', 'private-note');
-  `);
-  // Reproduce the original direct-database read before applying either migration.
-  await asRole("anon");
-  expect((await db.query("select email from candidates")).rows).toHaveLength(2);
-  expect((await db.query("select notes from leads")).rows).toHaveLength(1);
-  await asRole("postgres");
-  await db.exec(await readFile("supabase/migrations/202609290001_safe_public_intake.sql", "utf8"));
-  await db.exec(
-    await readFile("supabase/migrations/202609290002_private_data_policies.sql", "utf8")
-  );
-}, 30000);
-
-afterAll(async () => {
-  await db?.close();
+beforeAll(() => {
+  handle = createTestD1();
+  setTestD1(handle.d1);
+  handle.rawDb
+    .prepare(
+      "INSERT INTO users (id, email, role, account_type, is_anonymous, email_confirmed_at) VALUES (?, ?, 'admin', 'admin', 0, ?)"
+    )
+    .run(adminId, "admin@dmf-talents.de", new Date().toISOString());
+  handle.rawDb
+    .prepare(
+      "INSERT INTO users (id, email, role, account_type, is_anonymous, email_confirmed_at) VALUES (?, ?, 'user', 'student', 0, ?)"
+    )
+    .run(ordinaryId, "student@example.invalid", new Date().toISOString());
+  handle.rawDb
+    .prepare(
+      "INSERT INTO chat_sessions (id, session_id, messages) VALUES (?, 'legacy-session', '[]')"
+    )
+    .run("00000000-0000-4000-8000-000000000099");
 });
 
-it("denies anonymous private columns and whole-table chat/lead reads", async () => {
-  await asRole("anon");
-  for (const sql of [
-    "select email from candidates",
-    "select full_name from candidates",
-    "select * from chat_sessions",
-    "select * from leads",
-  ]) {
-    await expect(db.query(sql)).rejects.toMatchObject({ code: "42501" });
-  }
-  const visible = await db.query("select id, profession from candidates");
-  expect(visible.rows).toHaveLength(1);
+afterAll(() => {
+  setTestD1(null);
+  handle?.close();
 });
 
-it("denies direct anonymous writes and non-admin authenticated reads/writes", async () => {
-  await asRole("anon");
-  await expect(db.query("update leads set phone = 'attacker'")).rejects.toMatchObject({
-    code: "42501",
+it("never exposes private candidate columns or draft rows publicly", async () => {
+  const draft = await createAdminCandidate({
+    full_name: "Private Candidate",
+    profession: "Elektriker",
+    email: "secret@example.invalid",
+    phone: "+84123456789",
+    category: "skilled",
+    german_level: "B1",
+    is_featured: true,
+    visa_status: true,
   });
-  await asRole("authenticated", ordinaryId);
-  for (const table of ["candidates", "chat_sessions", "leads"]) {
-    expect((await db.query(`select * from ${table}`)).rows).toHaveLength(0);
-  }
-  expect((await db.query("update leads set phone = 'attacker' returning id")).rows).toHaveLength(0);
-  await expect(db.query("truncate leads")).rejects.toMatchObject({ code: "42501" });
-});
+  expect((await getPublicCandidates()).data).toEqual([]);
 
-it("preserves admin reads/updates and honors role revocation without waiting for JWT expiry", async () => {
-  await asRole("authenticated", adminId);
-  expect((await db.query("select full_name,email from candidates")).rows).toHaveLength(2);
-  expect((await db.query("update leads set notes = 'admin-note' returning id")).rows).toHaveLength(
-    1
-  );
-  await asRole("postgres");
-  await db.query("update auth.users set raw_app_meta_data = '{}' where id = $1", [adminId]);
-  await asRole("authenticated", adminId);
-  expect((await db.query("select * from leads")).rows).toHaveLength(0);
-  await asRole("postgres");
-  await db.query('update auth.users set raw_app_meta_data = \'{"role":"admin"}\' where id = $1', [
-    adminId,
-  ]);
-});
-
-it("binds chat updates to a secret owner token and prevents claiming legacy sessions", async () => {
-  await asRole("anon");
-  const save = async (session: string, token: string, message: string) => {
-    const result = await db.query<{ saved: boolean }>(
-      "select public.dmf_save_chat($1, $2, $3::jsonb, '{}'::jsonb) as saved",
-      [session, token, JSON.stringify([{ content: message }])]
-    );
-    return result.rows[0].saved;
-  };
-  expect(await save("owned-session", tokenA, "first")).toBe(true);
-  expect(await save("owned-session", tokenA, "owner-update")).toBe(true);
-  expect(await save("owned-session", tokenB, "attacker-update")).toBe(false);
-  expect(await save("legacy-session", tokenB, "attacker-update")).toBe(false);
-  await asRole("postgres");
-  const result = await db.query<{ messages: unknown; owner_token_hash: string }>(
-    "select messages,owner_token_hash from chat_sessions where session_id='owned-session'"
-  );
-  expect(result.rows[0].messages).toEqual([{ content: "owner-update" }]);
-  expect(result.rows[0].owner_token_hash).not.toBe(tokenA);
-});
-
-it("public lead intake never overwrites an existing lead, with or without a unique email index", async () => {
-  await asRole("anon");
-  const submit = () =>
-    db.query("select public.dmf_submit_lead($1::jsonb)", [
-      JSON.stringify({ email: "known@example.invalid", phone: "attacker-phone" }),
-    ]);
-  await submit(); // Historical repository schema has a unique email index.
-  await asRole("postgres");
-  expect(
-    (await db.query("select phone from leads where email='known@example.invalid'")).rows
-  ).toEqual([{ phone: "original-phone" }]);
-  await db.exec("drop index leads_email_unique"); // Observed production schema has no email unique index.
-  await asRole("anon");
-  await submit();
-  await asRole("postgres");
-  expect(
-    (
-      await db.query(
-        "select phone from leads where email='known@example.invalid' order by created_at"
-      )
-    ).rows
-  ).toEqual([{ phone: "original-phone" }, { phone: "attacker-phone" }]);
-});
-
-it("rejects malformed RPC ownership tokens and oversized input at the database boundary", async () => {
-  await asRole("anon");
-  await expect(
-    db.query("select public.dmf_save_chat('invalid', 'short', '[]', '{}')")
-  ).rejects.toMatchObject({ code: "22023" });
-  await expect(db.query("select public.dmf_submit_lead('{}')")).rejects.toMatchObject({
-    code: "22023",
+  const future = new Date(Date.now() + 86400 * 30 * 1000).toISOString().slice(0, 10);
+  await publishAdminCandidate({
+    id: draft.id,
+    validUntil: future,
+    consentNote: "Signed written DSGVO publication consent verified.",
+    adminUserId: adminId,
+    isAdmin: true,
   });
+
+  const rows = (await getPublicCandidates()).data ?? [];
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).not.toHaveProperty("full_name");
+  expect(rows[0]).not.toHaveProperty("email");
+  expect(rows[0]).not.toHaveProperty("phone");
+});
+
+it("binds chat updates to owner_token_hash and blocks claiming legacy sessions", async () => {
+  expect(
+    await saveChatSession({
+      sessionId: "owned-session",
+      ownerToken: tokenA,
+      messages: [{ role: "user", content: "first" }],
+    })
+  ).toBe(true);
+  expect(
+    await saveChatSession({
+      sessionId: "owned-session",
+      ownerToken: tokenA,
+      messages: [{ role: "user", content: "owner-update" }],
+    })
+  ).toBe(true);
+  expect(
+    await saveChatSession({
+      sessionId: "owned-session",
+      ownerToken: tokenB,
+      messages: [{ role: "user", content: "attacker-update" }],
+    })
+  ).toBe(false);
+  expect(
+    await saveChatSession({
+      sessionId: "legacy-session",
+      ownerToken: tokenB,
+      messages: [{ role: "user", content: "claim-attempt" }],
+    })
+  ).toBe(false);
+});
+
+it("honors immediate admin role revocation without waiting for session expiry", async () => {
+  const { rawToken } = await createSessionRecord(adminId);
+  const req = new NextRequest("https://www.dmf-talents.de/admin", {
+    headers: { cookie: `${SESSION_COOKIE_NAME}=${rawToken}` },
+  });
+  const activeUser = await getSessionUserFromRequest(req);
+  expect(isAdminUser(activeUser)).toBe(true);
+
+  handle.rawDb.prepare("UPDATE users SET role = 'user' WHERE id = ?").run(adminId);
+  const revokedUser = await getSessionUserFromRequest(req);
+  expect(isAdminUser(revokedUser)).toBe(false);
+
+  handle.rawDb.prepare("UPDATE users SET role = 'admin' WHERE id = ?").run(adminId);
 });

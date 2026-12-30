@@ -4,12 +4,25 @@ import {
   dispatchNotificationBatch,
 } from "@/lib/intake/notifications";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ send: vi.fn(), rpc: vi.fn() }));
+
+const mocks = vi.hoisted(() => ({
+  send: vi.fn(),
+  claimRetry: vi.fn(),
+  claimBatch: vi.fn(),
+  finish: vi.fn(),
+  listPending: vi.fn(),
+}));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/email/transporter", () => ({
   getMailTransporter: () => ({ sendMail: mocks.send }),
 }));
-vi.mock("@/lib/supabase/intake", () => ({ createIntakeClient: () => ({ rpc: mocks.rpc }) }));
+vi.mock("@/lib/db/intake", () => ({
+  claimNotificationRetry: mocks.claimRetry,
+  claimNotificationBatch: mocks.claimBatch,
+  finishNotification: mocks.finish,
+  listPendingNotificationIdsForSubmission: mocks.listPending,
+}));
+
 const job = {
   id: "10000000-0000-4000-8000-000000000001",
   attemptToken: "20000000-0000-4000-8000-000000000001",
@@ -21,6 +34,7 @@ const job = {
     message: "<script>bad</script>",
   },
 };
+
 beforeEach(() => {
   vi.clearAllMocks();
   vi.stubEnv("VERCEL_ENV", "production");
@@ -31,6 +45,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
+
 it("does not send from preview even with production-like credentials present", async () => {
   vi.stubEnv("VERCEL_ENV", "preview");
   expect(await deliverNotification(job)).toEqual({ status: "skipped", error: "non_production" });
@@ -76,24 +91,17 @@ it("checks Telegram's application-level result, even for HTTP 200", async () => 
   expect((await deliverNotification({ ...job, channel: "telegram" })).status).toBe("failed");
 });
 it("does not dispatch a job already claimed by another request", async () => {
-  mocks.rpc.mockResolvedValue({ data: null, error: null });
+  mocks.claimRetry.mockResolvedValue(null);
   await dispatchNotification(job.id);
   expect(mocks.send).not.toHaveBeenCalled();
 });
 it("stores the channel result against the matching lease token", async () => {
-  mocks.rpc
-    .mockResolvedValueOnce({ data: job, error: null })
-    .mockResolvedValueOnce({ data: true, error: null });
+  mocks.claimRetry.mockResolvedValue(job);
+  mocks.finish.mockResolvedValue(true);
   mocks.send.mockResolvedValue({ accepted: ["admin@example.invalid"] });
   await dispatchNotification(job.id);
-  expect(mocks.rpc).toHaveBeenLastCalledWith("dmf_finish_notification", {
-    p_id: job.id,
-    p_attempt_token: job.attemptToken,
-    p_status: "sent",
-    p_error: null,
-  });
+  expect(mocks.finish).toHaveBeenCalledWith(job.id, job.attemptToken, "sent", null);
 });
-
 it("does not confuse acceptance of another address with delivery to the intended recipient", async () => {
   mocks.send.mockResolvedValue({
     accepted: ["someone-else@example.invalid"],
@@ -113,24 +121,20 @@ it("treats timeout after possible acceptance as ambiguous failure, preserving a 
   expect(mocks.send.mock.calls[0][0].messageId).toBe(mocks.send.mock.calls[1][0].messageId);
 });
 it("reports an expired or superseded completion as an error instead of success", async () => {
-  mocks.rpc
-    .mockResolvedValueOnce({ data: job, error: null })
-    .mockResolvedValueOnce({ data: false, error: null });
+  mocks.claimRetry.mockResolvedValue(job);
+  mocks.finish.mockResolvedValue(false);
   mocks.send.mockResolvedValue({ accepted: ["admin@example.invalid"] });
   await expect(dispatchNotification(job.id)).rejects.toThrow("could not be recorded");
 });
-
 it("blocks preview batch processing before accessing the database", async () => {
   vi.stubEnv("VERCEL_ENV", "preview");
   await expect(dispatchNotificationBatch()).rejects.toThrow("Notification worker disabled");
-  expect(mocks.rpc).not.toHaveBeenCalled();
+  expect(mocks.claimBatch).not.toHaveBeenCalled();
 });
 it("finishes independent jobs even if another completion cannot be recorded", async () => {
   const other = { ...job, id: "30000000-0000-4000-8000-000000000001" };
-  mocks.rpc.mockImplementation(async (name, args) => {
-    if (name === "dmf_claim_notification_batch") return { data: [job, other], error: null };
-    return { data: args.p_id !== job.id, error: null };
-  });
+  mocks.claimBatch.mockResolvedValue([job, other]);
+  mocks.finish.mockImplementation(async (id: string) => id !== job.id);
   mocks.send.mockResolvedValue({ accepted: ["admin@example.invalid"] });
   expect(await dispatchNotificationBatch()).toEqual({
     processed: 2,
@@ -141,14 +145,12 @@ it("finishes independent jobs even if another completion cannot be recorded", as
   });
   expect(mocks.send).toHaveBeenCalledTimes(2);
 });
-
 it("does not consume queued jobs when a local delivery runner is disabled", async () => {
   vi.stubEnv("VERCEL_ENV", "development");
   vi.stubEnv("NOTIFICATION_DELIVERY", "");
   await expect(dispatchNotificationBatch()).rejects.toThrow("Notification worker disabled");
-  expect(mocks.rpc).not.toHaveBeenCalled();
+  expect(mocks.claimBatch).not.toHaveBeenCalled();
 });
-
 it("routes appointment requests to the team and sends a receipt without a second booking link", async () => {
   const payload = { ...job.payload, sourcePath: "/termin" };
   mocks.send
@@ -168,7 +170,6 @@ it("routes appointment requests to the team and sends a receipt without a second
   expect(receipt.html).toContain("erst nach unserer Bestätigung");
   expect(receipt.html).not.toMatch(/calendly|\/termin|<img src=x/i);
 });
-
 it("uses a dedicated inbox only for appointment notifications when configured", async () => {
   vi.stubEnv("APPOINTMENT_EMAIL", "appointments@example.invalid");
   mocks.send

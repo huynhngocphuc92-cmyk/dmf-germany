@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { GERMANY_CONTACT, VIETNAM_OFFICE_CONTACT } from "@/lib/company/contact";
 import { REGIONAL_STANDORTE } from "@/lib/content/standorte";
 import { mergeWithDmfPoolCandidates } from "@/lib/candidates/dmf-pool-data";
-import { getFeaturedCandidates } from "@/lib/supabase/candidates";
+import { getFeaturedCandidates } from "@/lib/db/candidates";
 import { SITE_NAME, SITE_URL, siteUrl } from "@/lib/site";
 
 export const runtime = "nodejs";

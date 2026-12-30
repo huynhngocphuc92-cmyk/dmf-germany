@@ -1,20 +1,16 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mock = vi.hoisted(() => ({
-  from: vi.fn(),
-  select: vi.fn(),
-  eq: vi.fn(),
-  rows: [] as unknown[],
-  error: null as null | { message: string },
-}));
-vi.mock("@/utils/supabase/public", () => ({ createPublicClient: () => ({ from: mock.from }) }));
+vi.mock("server-only", () => ({}));
+
+import { setTestD1, type D1DatabaseLike } from "@/lib/db/d1";
 import {
   getFeaturedCandidates,
   getHomepageFeaturedCandidates,
   getPublicCandidates,
-} from "@/lib/supabase/candidates";
+} from "@/lib/db/candidates";
 import { toPublicCandidates } from "@/lib/candidates/public-profile";
 import { DMF_POOL_PUBLIC_CANDIDATES } from "@/lib/candidates/dmf-pool-data";
+import { createTestD1 } from "./helpers/d1-test";
 
 const privateFields = {
   full_name: "PRIVATE_NAME_SENTINEL",
@@ -22,50 +18,87 @@ const privateFields = {
   phone: "PRIVATE_PHONE_SENTINEL",
   date_of_birth: "PRIVATE_DOB_SENTINEL",
   notes: "PRIVATE_NOTES_SENTINEL",
-  unexpected_secret: "UNEXPECTED_SECRET_SENTINEL",
-};
-const published = {
-  id: "fixture-public-id",
-  category: "skilled",
-  profession: "Elektriker",
-  experience_years: 3,
-  german_level: "B1",
-  visa_status: true,
-  avatar_url: null,
-  video_url: null,
-  is_featured: true,
-  publication_status: "published",
-  publication_valid_until: "2999-12-31",
-  ...privateFields,
 };
 
-beforeEach(() => {
-  mock.rows = [
-    published,
-    { ...published, id: "unpublished-but-visa-ready", publication_status: "draft" },
-  ];
-  mock.error = null;
-  const filters: Array<[string, unknown]> = [];
-  const query = {
-    select: mock.select.mockReturnThis(),
-    eq: mock.eq.mockImplementation(function (this: unknown, field: string, value: unknown) {
-      filters.push([field, value]);
-      return this;
-    }),
-    gte: vi.fn().mockReturnThis(),
-    order: vi.fn().mockReturnThis(),
-    limit: vi.fn().mockReturnThis(),
-    abortSignal: vi.fn().mockReturnThis(),
-    then: (resolve: (result: unknown) => unknown) =>
-      Promise.resolve({
-        // Deliberately return extra columns to exercise the runtime DTO, even if select is safe.
-        data: mock.rows.filter((row) =>
-          filters.every(([field, value]) => (row as Record<string, unknown>)[field] === value)
-        ),
-        error: mock.error,
-      }).then(resolve),
+let fixture: ReturnType<typeof createTestD1>;
+let executedSql: string[] = [];
+
+function seedCandidate(
+  overrides: Partial<{
+    id: string;
+    category: string;
+    profession: string;
+    experience_years: number;
+    german_level: string;
+    visa_status: number;
+    is_featured: number;
+    publication_status: string;
+    publication_valid_until: string | null;
+  }> = {}
+) {
+  const row = {
+    id: "fixture-public-id",
+    category: "skilled",
+    profession: "Elektriker",
+    experience_years: 3,
+    german_level: "B1",
+    visa_status: 1,
+    is_featured: 1,
+    publication_status: "published",
+    publication_valid_until: "2999-12-31",
+    ...overrides,
   };
-  mock.from.mockReturnValue(query);
+  const isPublished = row.publication_status === "published";
+  fixture.rawDb
+    .prepare(
+      `INSERT INTO candidates (
+        id, full_name, email, phone, date_of_birth, notes,
+        category, profession, experience_years, german_level, visa_status,
+        avatar_url, video_url, is_featured, publication_status, publication_valid_until,
+        publication_consent_note, publication_reviewed_at, publication_reviewed_by,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, '2026-09-01T00:00:00Z', '2026-09-01T00:00:00Z')`
+    )
+    .run(
+      row.id,
+      privateFields.full_name,
+      privateFields.email,
+      privateFields.phone,
+      privateFields.date_of_birth,
+      privateFields.notes,
+      row.category,
+      row.profession,
+      row.experience_years,
+      row.german_level,
+      row.visa_status,
+      row.is_featured,
+      row.publication_status,
+      row.publication_valid_until,
+      isPublished ? "Fixture consent verified for public pool" : null,
+      isPublished ? "2026-09-01T00:00:00Z" : null,
+      isPublished ? "00000000-0000-4000-8000-000000000001" : null
+    );
+}
+
+beforeEach(() => {
+  executedSql = [];
+  fixture = createTestD1();
+  const wrapped: D1DatabaseLike = {
+    prepare(sql: string) {
+      executedSql.push(sql);
+      return fixture.d1.prepare(sql);
+    },
+    batch: (stmts) => fixture.d1.batch(stmts),
+    exec: (sql) => fixture.d1.exec(sql),
+  };
+  setTestD1(wrapped);
+  seedCandidate();
+  seedCandidate({ id: "unpublished-but-visa-ready", publication_status: "draft" });
+});
+
+afterEach(() => {
+  setTestD1(null);
+  fixture.close();
 });
 
 describe.each([
@@ -77,35 +110,72 @@ describe.each([
     const result = await getProfiles();
     expect(result.error).toBeNull();
     expect(result.data).toHaveLength(1);
-    expect(result.data?.[0].id).toBe(published.id);
+    expect(result.data?.[0].id).toBe("fixture-public-id");
     const serialized = JSON.stringify(result);
-    for (const sentinel of Object.values(privateFields)) expect(serialized).not.toContain(sentinel);
-    expect(mock.select).toHaveBeenCalledWith(expect.not.stringContaining("*"));
-    expect(mock.eq).toHaveBeenCalledWith("publication_status", "published");
+    for (const sentinel of Object.values(privateFields)) {
+      expect(serialized).not.toContain(sentinel);
+    }
+    expect(executedSql).toHaveLength(1);
+    expect(executedSql[0]).not.toMatch(/SELECT\s+\*/i);
+    expect(executedSql[0]).toContain("publication_status = 'published'");
   });
 
-  it.each([false, true])("does not broaden an empty or failed query (error=%s)", async (failed) => {
-    mock.rows = [];
-    mock.error = failed ? { message: "DB_PRIVATE_ERROR" } : null;
+  it("does not broaden an empty query", async () => {
+    fixture.rawDb.exec("DELETE FROM candidates");
     const result = await getProfiles();
     expect(result.data?.length ?? 0).toBe(0);
-    expect(mock.from).toHaveBeenCalledOnce();
+    expect(executedSql).toHaveLength(1);
+  });
+
+  it("does not broaden or leak errors on a failed query", async () => {
+    const failing: D1DatabaseLike = {
+      prepare(sql: string) {
+        executedSql.push(sql);
+        return {
+          bind() {
+            return this;
+          },
+          async first() {
+            throw new Error("DB_PRIVATE_ERROR");
+          },
+          async all() {
+            throw new Error("DB_PRIVATE_ERROR");
+          },
+          async run() {
+            throw new Error("DB_PRIVATE_ERROR");
+          },
+        };
+      },
+      async batch() {
+        throw new Error("DB_PRIVATE_ERROR");
+      },
+      async exec() {
+        throw new Error("DB_PRIVATE_ERROR");
+      },
+    };
+    setTestD1(failing);
+    const result = await getProfiles();
+    expect(result.data).toBeNull();
+    expect(executedSql).toHaveLength(1);
     expect(JSON.stringify(result)).not.toContain("DB_PRIVATE_ERROR");
   });
 });
 
 it("preserves category and language filters", async () => {
   expect((await getPublicCandidates({ category: "azubi", germanLevel: "B2" })).data).toEqual([]);
-  expect(mock.eq).toHaveBeenCalledWith("category", "azubi");
-  expect(mock.eq).toHaveBeenCalledWith("german_level", "B2");
+  expect(executedSql[0]).toContain("category = ?");
+  expect(executedSql[0]).toContain("german_level = ?");
 });
 
 it("separates featuring from publication for the public pool", async () => {
-  mock.rows = [{ ...published, is_featured: false }];
+  fixture.rawDb.exec("DELETE FROM candidates");
+  seedCandidate({ is_featured: 0 });
   expect((await getFeaturedCandidates()).data).toHaveLength(1);
 });
+
 it("only promotes featured profiles on the homepage", async () => {
-  mock.rows = [{ ...published, is_featured: false }];
+  fixture.rawDb.exec("DELETE FROM candidates");
+  seedCandidate({ is_featured: 0 });
   expect((await getHomepageFeaturedCandidates()).data).toEqual([]);
 });
 

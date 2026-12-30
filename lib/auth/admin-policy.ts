@@ -1,7 +1,7 @@
-import type { User } from "@supabase/supabase-js";
+import type { AppUser } from "./types";
 
-/** Accept only server-controlled membership from a verified Supabase user. */
-export function isAdminUser(user: User | null): user is User {
+/** Accept only server-controlled membership from a verified D1 session user. */
+export function isAdminUser(user: AppUser | null | undefined): user is AppUser {
   if (!user || user.is_anonymous) return false;
-  return user.app_metadata?.role === "admin";
+  return user.app_metadata?.role === "admin" || user.role === "admin";
 }

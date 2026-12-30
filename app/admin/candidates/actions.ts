@@ -1,39 +1,34 @@
 "use server";
-import { uploadAdminImage, deleteAdminImage } from "@/lib/media/admin-images";
 
+import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { requireAdmin } from "@/lib/auth/admin";
+import { mergeWithDmfAdminCandidates } from "@/lib/candidates/dmf-admin-pool-data";
+import {
+  createAdminCandidate,
+  deleteAdminCandidate,
+  getAdminCandidateById,
+  listAdminCandidates,
+  publishAdminCandidate,
+  unpublishAdminCandidate,
+  updateAdminCandidate,
+} from "@/lib/db/candidates";
+import { deleteAdminImage, uploadAdminImage } from "@/lib/media/admin-images";
 import {
   candidateFormSchema,
   publicationReviewSchema,
   type PublicationReviewData,
 } from "@/lib/validations/schemas";
-import { revalidatePath } from "next/cache";
-import { createAdminClient as createClient } from "@/lib/auth/admin";
-import { mergeWithDmfAdminCandidates } from "@/lib/candidates/dmf-admin-pool-data";
 import type { CandidateFormData, Candidate } from "./types";
-
-// ============================================
-// FETCH ALL CANDIDATES
-// ============================================
 
 export async function getCandidates(): Promise<{
   data: Candidate[] | null;
   error: string | null;
 }> {
   try {
-    const supabase = await createClient();
-
-    const { data, error } = await supabase
-      .from("candidates")
-      .select("*")
-      .order("created_at", { ascending: false });
-
-    if (error) {
-      console.error("Error fetching candidates:", error);
-      return { data: null, error: error.message };
-    }
-
-    return { data: data as Candidate[], error: null };
+    await requireAdmin();
+    const data = await listAdminCandidates();
+    return { data, error: null };
   } catch (err) {
     console.error("Unexpected error:", err);
     return { data: null, error: "Ein unerwarteter Fehler ist aufgetreten." };
@@ -51,25 +46,15 @@ export async function getAdminMergedCandidates(): Promise<{
   };
 }
 
-// ============================================
-// FETCH SINGLE CANDIDATE
-// ============================================
-
 export async function getCandidate(id: string): Promise<{
   data: Candidate | null;
   error: string | null;
 }> {
   try {
-    const supabase = await createClient();
-
-    const { data, error } = await supabase.from("candidates").select("*").eq("id", id).single();
-
-    if (error) {
-      console.error("Error fetching candidate:", error);
-      return { data: null, error: error.message };
-    }
-
-    return { data: data as Candidate, error: null };
+    await requireAdmin();
+    const data = await getAdminCandidateById(id);
+    if (!data) return { data: null, error: "Profil nicht gefunden." };
+    return { data, error: null };
   } catch (err) {
     console.error("Unexpected error:", err);
     return { data: null, error: "Ein unerwarteter Fehler ist aufgetreten." };
@@ -97,21 +82,15 @@ export async function createCandidate(
   formData: CandidateFormData
 ): Promise<{ success: boolean; error: string | null; data?: Candidate }> {
   try {
-    const supabase = await createClient();
+    await requireAdmin();
     const parsed = candidateFormSchema.safeParse(formData);
     if (!parsed.success) return { success: false, error: parsed.error.issues[0].message };
-    const { data, error } = await supabase
-      .from("candidates")
-      .insert({
-        ...normalizeCandidate(parsed.data),
-        publication_status: "draft",
-        updated_at: new Date().toISOString(),
-      })
-      .select()
-      .single();
-    if (error) return { success: false, error: "Profil konnte nicht gespeichert werden." };
+    const data = await createAdminCandidate({
+      ...normalizeCandidate(parsed.data),
+      publication_status: "draft",
+    });
     invalidateCandidates(data.id);
-    return { success: true, error: null, data: data as Candidate };
+    return { success: true, error: null, data };
   } catch {
     return { success: false, error: "Profil konnte nicht gespeichert werden." };
   }
@@ -122,19 +101,14 @@ export async function updateCandidate(
   formData: Partial<CandidateFormData>
 ): Promise<{ success: boolean; error: string | null; data?: Candidate }> {
   try {
-    const supabase = await createClient();
+    await requireAdmin();
     const parsed = candidateFormSchema.partial().safeParse(formData);
     if (!z.string().uuid().safeParse(id).success || !parsed.success)
       return { success: false, error: "Bitte Profildaten prüfen." };
-    const { data, error } = await supabase
-      .from("candidates")
-      .update({ ...normalizeCandidate(parsed.data), updated_at: new Date().toISOString() })
-      .eq("id", id)
-      .select()
-      .single();
-    if (error) return { success: false, error: "Profil konnte nicht gespeichert werden." };
+    const data = await updateAdminCandidate(id, normalizeCandidate(parsed.data));
+    if (!data) return { success: false, error: "Profil konnte nicht gespeichert werden." };
     invalidateCandidates(id);
-    return { success: true, error: null, data: data as Candidate };
+    return { success: true, error: null, data };
   } catch {
     return { success: false, error: "Profil konnte nicht gespeichert werden." };
   }
@@ -145,27 +119,32 @@ export async function publishCandidate(
   input: PublicationReviewData
 ): Promise<{ error: string | null }> {
   try {
-    const supabase = await createClient();
+    const { user } = await requireAdmin();
     const parsed = publicationReviewSchema.safeParse(input);
     if (!z.string().uuid().safeParse(id).success || !parsed.success)
       return { error: "Bitte Einwilligung und Gültigkeit vollständig prüfen." };
-    const { error, data } = await supabase
-      .from("candidates")
-      .update({
-        publication_status: "published",
-        publication_valid_until: parsed.data.valid_until,
-        publication_consent_note: parsed.data.consent_note,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", id)
-      .eq("updated_at", parsed.data.expected_updated_at)
-      .select("id")
-      .single();
-    if (error || !data)
+
+    const existing = await getAdminCandidateById(id);
+    if (!existing || existing.updated_at !== parsed.data.expected_updated_at) {
       return {
         error:
           "Freigabe nicht möglich. Profil neu laden und Angaben, Musterinhalte sowie Einwilligung prüfen.",
       };
+    }
+
+    const updated = await publishAdminCandidate({
+      id,
+      validUntil: parsed.data.valid_until,
+      consentNote: parsed.data.consent_note,
+      adminUserId: user.id,
+      isAdmin: true,
+    });
+    if (!updated) {
+      return {
+        error:
+          "Freigabe nicht möglich. Profil neu laden und Angaben, Musterinhalte sowie Einwilligung prüfen.",
+      };
+    }
     invalidateCandidates(id);
     return { error: null };
   } catch {
@@ -175,13 +154,10 @@ export async function publishCandidate(
 
 export async function unpublishCandidate(id: string): Promise<{ error: string | null }> {
   try {
-    const supabase = await createClient();
+    await requireAdmin();
     if (!z.string().uuid().safeParse(id).success) return { error: "Ungültiges Profil." };
-    const { error } = await supabase
-      .from("candidates")
-      .update({ publication_status: "draft", updated_at: new Date().toISOString() })
-      .eq("id", id);
-    if (error) return { error: "Zurückziehen fehlgeschlagen." };
+    const ok = await unpublishAdminCandidate(id);
+    if (!ok) return { error: "Zurückziehen fehlgeschlagen." };
     invalidateCandidates(id);
     return { error: null };
   } catch {
@@ -189,35 +165,20 @@ export async function unpublishCandidate(id: string): Promise<{ error: string | 
   }
 }
 
-// ============================================
-// DELETE CANDIDATE
-// ============================================
-
 export async function deleteCandidate(
   id: string
 ): Promise<{ success: boolean; error: string | null }> {
   try {
-    // Verify authentication before any mutation
-    const supabase = await createClient();
-
-    // First, get the candidate to check for avatar
-    const { data: candidate } = await supabase
-      .from("candidates")
-      .select("avatar_url")
-      .eq("id", id)
-      .single();
-
-    const { error } = await supabase.from("candidates").delete().eq("id", id);
-
-    if (error) {
-      console.error("Error deleting candidate:", error);
-      return { success: false, error: error.message };
+    await requireAdmin();
+    const candidate = await deleteAdminCandidate(id);
+    if (!candidate) {
+      return { success: false, error: "Profil nicht gefunden." };
     }
-
-    if (candidate?.avatar_url)
-      await deleteAdminImage(supabase, "avatars", candidate.avatar_url).catch(() =>
+    if (candidate.avatar_url) {
+      await deleteAdminImage("avatars", candidate.avatar_url).catch(() =>
         console.error("[Media] avatars cleanup failed")
       );
+    }
     invalidateCandidates(id);
     return { success: true, error: null };
   } catch (err) {
@@ -226,41 +187,21 @@ export async function deleteCandidate(
   }
 }
 
-// ============================================
-// UPLOAD AVATAR
-// ============================================
-
 export async function uploadAvatar(
   formData: FormData
 ): Promise<{ success: boolean; error: string | null; url?: string }> {
   try {
-    // Verify authentication before any mutation
-    const supabase = await createClient();
-
+    await requireAdmin();
     const file = formData.get("file") as File;
-    if (!file) {
-      return { success: false, error: "Keine Datei ausgewählt." };
-    }
-
-    // Validate file type
+    if (!file) return { success: false, error: "Keine Datei ausgewählt." };
     const allowedTypes = ["image/jpeg", "image/png", "image/webp"];
     if (!allowedTypes.includes(file.type)) {
-      return {
-        success: false,
-        error: "Nur JPG, PNG und WebP Dateien sind erlaubt.",
-      };
+      return { success: false, error: "Nur JPG, PNG und WebP Dateien sind erlaubt." };
     }
-
-    // Validate file size (max 5MB)
-    const maxSize = 5 * 1024 * 1024;
-    if (file.size > maxSize) {
-      return {
-        success: false,
-        error: "Die Datei darf maximal 5MB groß sein.",
-      };
+    if (file.size > 5 * 1024 * 1024) {
+      return { success: false, error: "Die Datei darf maximal 5MB groß sein." };
     }
-
-    const url = await uploadAdminImage(supabase, "avatars", file);
+    const url = await uploadAdminImage("avatars", file);
     return { success: true, error: null, url };
   } catch (err) {
     console.error("Unexpected error:", err);
@@ -268,18 +209,12 @@ export async function uploadAvatar(
   }
 }
 
-// ============================================
-// DELETE AVATAR
-// ============================================
-
 export async function deleteAvatar(
   url: string
 ): Promise<{ success: boolean; error: string | null }> {
   try {
-    // Verify authentication before any mutation
-    const supabase = await createClient();
-
-    const removed = await deleteAdminImage(supabase, "avatars", url);
+    await requireAdmin();
+    const removed = await deleteAdminImage("avatars", url);
     return { success: removed, error: removed ? null : "Invalid image URL" };
   } catch (err) {
     console.error("Unexpected error:", err);

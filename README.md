@@ -29,7 +29,7 @@ A high-performance B2B platform connecting Vietnamese talent with German enterpr
 | **Core**    | Next.js 16 (App Router) | Server Components & Routing                                      |
 | **Styling** | Tailwind CSS v4         | Utility-first styling                                            |
 | **Forms**   | React Hook Form + Zod   | State management & Validation                                    |
-| **Backend** | Supabase                | Postgres, accounts and private documents                         |
+| **Backend** | Cloudflare D1 + R2      | SQLite database (EU), Auth, public/private R2 storage            |
 | **Deploy**  | Cloudflare Workers      | OpenNext, R2, KV, Workers AI, Email Sending and Analytics Engine |
 
 See [Cloudflare operations](docs/operations/cloudflare.md) for production configuration and verification.

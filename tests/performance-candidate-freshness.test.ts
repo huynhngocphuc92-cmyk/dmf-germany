@@ -1,60 +1,57 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
+vi.mock("server-only", () => ({}));
+import { createTestD1 } from "./helpers/d1-test";
+import { setTestD1 } from "@/lib/db/d1";
+import { getHomepageFeaturedCandidates } from "@/lib/db/candidates";
 
-const mock = vi.hoisted(() => ({
-  from: vi.fn(),
-  gte: vi.fn(),
-  rows: [] as Record<string, unknown>[],
-}));
-vi.mock("@/utils/supabase/public", () => ({ createPublicClient: () => ({ from: mock.from }) }));
-import { getHomepageFeaturedCandidates } from "@/lib/supabase/candidates";
+let handle: ReturnType<typeof createTestD1>;
+
+beforeAll(() => {
+  handle = createTestD1();
+  setTestD1(handle.d1);
+});
 
 afterEach(() => vi.useRealTimers());
+afterAll(() => {
+  setTestD1(null);
+  handle?.close();
+});
 
 it("rechecks withdrawals and the current expiry cutoff on each homepage read", async () => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-10-30T12:00:00Z"));
-  mock.rows = [
-    {
-      id: "public-fixture",
-      publication_status: "published",
-      publication_valid_until: "2026-10-30",
-      is_featured: true,
-      category: "skilled",
-      profession: "Elektriker",
-      visa_status: true,
-      german_level: "B1",
-      experience_years: 3,
-    },
-  ];
-  mock.from.mockImplementation(() => {
-    const predicates: Array<(row: Record<string, unknown>) => boolean> = [];
-    const query = {
-      select: vi.fn().mockReturnThis(),
-      eq: vi.fn().mockImplementation((key: string, value: unknown) => {
-        predicates.push((row) => row[key] === value);
-        return query;
-      }),
-      gte: mock.gte.mockImplementation((key: string, value: string) => {
-        predicates.push((row) => String(row[key]) >= value);
-        return query;
-      }),
-      order: vi.fn().mockReturnThis(),
-      limit: vi.fn().mockReturnThis(),
-      abortSignal: vi.fn().mockReturnThis(),
-      then: (resolve: (value: unknown) => unknown) =>
-        Promise.resolve({
-          data: mock.rows.filter((row) => predicates.every((test) => test(row))),
-          error: null,
-        }).then(resolve),
-    };
-    return query;
-  });
+  handle.rawDb
+    .prepare(
+      `INSERT INTO candidates (
+        id, full_name, profession, category, german_level, experience_years,
+        visa_status, is_featured, publication_status, publication_valid_until,
+        publication_consent_note, publication_reviewed_at, publication_reviewed_by
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      "public-fixture",
+      "Nguyen Minh",
+      "Elektriker",
+      "skilled",
+      "B1",
+      3,
+      1,
+      1,
+      "published",
+      "2026-10-30",
+      "Signed DSGVO consent documented.",
+      "2026-10-01T00:00:00Z",
+      "00000000-0000-4000-8000-000000000001"
+    );
+
   expect((await getHomepageFeaturedCandidates()).data).toHaveLength(1);
-  mock.rows[0].publication_status = "withdrawn";
+  handle.rawDb
+    .prepare("UPDATE candidates SET publication_status = 'draft' WHERE id = 'public-fixture'")
+    .run();
   expect((await getHomepageFeaturedCandidates()).data).toEqual([]);
-  mock.rows[0].publication_status = "published";
+  handle.rawDb
+    .prepare("UPDATE candidates SET publication_status = 'published' WHERE id = 'public-fixture'")
+    .run();
   vi.setSystemTime(new Date("2026-10-31T00:01:00Z"));
   expect((await getHomepageFeaturedCandidates()).data).toEqual([]);
-  expect(mock.from).toHaveBeenCalledTimes(3);
-  expect(mock.gte).toHaveBeenLastCalledWith("publication_valid_until", "2026-10-31");
 });

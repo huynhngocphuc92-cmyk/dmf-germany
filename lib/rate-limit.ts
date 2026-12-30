@@ -1,10 +1,8 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { withDeadline } from "@/lib/requests/deadline";
+import { checkD1RateLimit, isD1Configured, sha256Hex } from "@/lib/db/d1-rate-limit-bridge";
 import { getDeployEnv } from "@/lib/env/runtime";
-import { createIntakeClient, getIntakeKey } from "@/lib/supabase/intake";
-import { createHmac } from "node:crypto";
 import "server-only";
-import { z } from "zod";
 
 export interface RateLimitConfig {
   limit: number;
@@ -19,11 +17,6 @@ interface EdgeRateLimitBinding {
   limit(options: { key: string }): Promise<{ success: boolean }>;
 }
 
-const resultSchema = z.object({
-  success: z.boolean(),
-  remaining: z.number().int().nonnegative(),
-  resetIn: z.number().int().positive(),
-});
 const memory = new Map<string, { count: number; expires: number }>();
 
 function getEdgeRateLimitBinding(config: RateLimitConfig): EdgeRateLimitBinding | null {
@@ -68,24 +61,14 @@ export async function checkRateLimit(
     };
   }
 
-  // Production/serverless counters live in PostgreSQL, shared across all function instances.
-  if (getDeployEnv() || process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY) {
-    const db = createIntakeClient();
-    const key = createHmac("sha256", getIntakeKey()).update(identifier).digest("hex");
-    const { data, error } = await withDeadline(
-      (signal) =>
-        db
-          .rpc("dmf_check_rate_limit", {
-            p_key: key,
-            p_limit: config.limit,
-            p_window_seconds: config.windowSeconds,
-          })
-          .abortSignal(signal),
-      3000
+  // Fallback to Cloudflare D1 when Worker Rate Limit bindings are absent (e.g. hourly limits or tests).
+  if (getDeployEnv() || isD1Configured()) {
+    const key = await sha256Hex(
+      `${process.env.DMF_AUTH_SECRET || process.env.DMF_OPS_TOKEN || "dmf"}:${identifier}`
     );
-    if (error) throw new Error("Rate limit backend unavailable");
-    return resultSchema.parse(data);
+    return withDeadline(() => checkD1RateLimit(key, config.limit, config.windowSeconds), 3000);
   }
+
   // Local development without a backend only. Never a production fail-open fallback.
   const now = Date.now();
   for (const [key, value] of memory) if (value.expires <= now) memory.delete(key);

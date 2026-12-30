@@ -12,7 +12,7 @@ from pathlib import Path
 
 DRAFTS_DIR = Path(__file__).resolve().parent.parent / "content" / "drafts"
 OUTPUT_DIR = Path(__file__).resolve().parent.parent / "content" / "compiled"
-SYNC_SCRIPT = Path(__file__).resolve().parent / "sync-to-supabase.py"
+SYNC_SCRIPT = Path(__file__).resolve().parent / "sync-to-d1.py"
 
 def load_post_cover_mapping():
     if not SYNC_SCRIPT.exists():

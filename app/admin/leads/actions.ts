@@ -1,11 +1,13 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { createPrivilegedAdminClient } from "@/lib/auth/admin";
-
-// ============================================
-// TYPES
-// ============================================
+import { requireAdmin } from "@/lib/auth/admin";
+import {
+  deleteLeadById,
+  listLeads,
+  updateLeadNotesById,
+  updateLeadStatusById,
+} from "@/lib/db/requests";
 
 export interface Lead {
   id: string;
@@ -33,14 +35,6 @@ export interface LeadStats {
   conversionRate: number;
 }
 
-// ============================================
-// SUPABASE CLIENT
-// ============================================
-
-// ============================================
-// ACTIONS
-// ============================================
-
 function sanitizeCsvCell(raw: string | null | undefined): string {
   const str = String(raw ?? "");
   const trimmed = str.trimStart();
@@ -50,20 +44,9 @@ function sanitizeCsvCell(raw: string | null | undefined): string {
 
 export async function getLeads(): Promise<Lead[]> {
   try {
-    const supabase = await createPrivilegedAdminClient();
-    if (!supabase) return [];
-
-    const { data, error } = await supabase
-      .from("leads")
-      .select("*")
-      .order("created_at", { ascending: false });
-
-    if (error) {
-      console.error("[Leads] Error fetching leads:", error.message);
-      return [];
-    }
-
-    return data || [];
+    await requireAdmin();
+    const { leads } = await listLeads();
+    return leads;
   } catch {
     return [];
   }
@@ -83,21 +66,14 @@ export async function getLeadStats(): Promise<LeadStats> {
   };
 
   try {
-    const supabase = await createPrivilegedAdminClient();
-    if (!supabase) return defaultStats;
-
-    const { data, error } = await supabase.from("leads").select("*");
-
-    if (error || !data) {
-      console.error("[Leads] Error fetching stats:", error?.message);
-      return defaultStats;
-    }
+    await requireAdmin();
+    const { leads: data } = await listLeads();
 
     const now = new Date();
     const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
     const monthAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
 
-    const stats: LeadStats = {
+    return {
       total: data.length,
       new: data.filter((l) => l.status === "new").length,
       contacted: data.filter((l) => l.status === "contacted").length,
@@ -111,8 +87,6 @@ export async function getLeadStats(): Promise<LeadStats> {
           ? Math.round((data.filter((l) => l.status === "converted").length / data.length) * 100)
           : 0,
     };
-
-    return stats;
   } catch {
     return defaultStats;
   }
@@ -120,19 +94,9 @@ export async function getLeadStats(): Promise<LeadStats> {
 
 export async function updateLeadStatus(id: string, status: Lead["status"]): Promise<boolean> {
   try {
-    const supabase = await createPrivilegedAdminClient();
-    if (!supabase) return false;
-
-    const { error } = await supabase
-      .from("leads")
-      .update({ status, updated_at: new Date().toISOString() })
-      .eq("id", id);
-
-    if (error) {
-      console.error("[Leads] Error updating status:", error.message);
-      return false;
-    }
-
+    await requireAdmin();
+    const ok = await updateLeadStatusById(id, status);
+    if (!ok) return false;
     revalidatePath("/admin/leads");
     revalidatePath("/admin");
     return true;
@@ -143,19 +107,9 @@ export async function updateLeadStatus(id: string, status: Lead["status"]): Prom
 
 export async function updateLeadNotes(id: string, notes: string): Promise<boolean> {
   try {
-    const supabase = await createPrivilegedAdminClient();
-    if (!supabase) return false;
-
-    const { error } = await supabase
-      .from("leads")
-      .update({ notes, updated_at: new Date().toISOString() })
-      .eq("id", id);
-
-    if (error) {
-      console.error("[Leads] Error updating notes:", error.message);
-      return false;
-    }
-
+    await requireAdmin();
+    const ok = await updateLeadNotesById(id, notes);
+    if (!ok) return false;
     revalidatePath("/admin/leads");
     return true;
   } catch {
@@ -165,16 +119,9 @@ export async function updateLeadNotes(id: string, notes: string): Promise<boolea
 
 export async function deleteLead(id: string): Promise<boolean> {
   try {
-    const supabase = await createPrivilegedAdminClient();
-    if (!supabase) return false;
-
-    const { error } = await supabase.from("leads").delete().eq("id", id);
-
-    if (error) {
-      console.error("[Leads] Error deleting lead:", error.message);
-      return false;
-    }
-
+    await requireAdmin();
+    const ok = await deleteLeadById(id);
+    if (!ok) return false;
     revalidatePath("/admin/leads");
     revalidatePath("/admin");
     return true;
@@ -185,7 +132,6 @@ export async function deleteLead(id: string): Promise<boolean> {
 
 export async function exportLeadsCSV(): Promise<string> {
   const leads = await getLeads();
-
   const headers = ["Email", "Company", "Phone", "Interest", "Source", "Status", "Created At"];
   const rows = leads.map((l) => [
     l.email,
@@ -196,7 +142,5 @@ export async function exportLeadsCSV(): Promise<string> {
     l.status,
     new Date(l.created_at).toLocaleString("de-DE"),
   ]);
-
-  const csv = [headers.join(","), ...rows.map((r) => r.map(sanitizeCsvCell).join(","))].join("\n");
-  return csv;
+  return [headers.join(","), ...rows.map((r) => r.map(sanitizeCsvCell).join(","))].join("\n");
 }

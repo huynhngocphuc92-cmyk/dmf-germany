@@ -24,11 +24,7 @@ const nextConfig: NextConfig = {
     // Add quality options to fix warnings
     qualities: [75, 90],
     remotePatterns: [
-      { protocol: "https", hostname: "media.dmf-talents.de", pathname: "/uploads/**" },
-      {
-        protocol: "https",
-        hostname: "**.supabase.co", // Covers all Supabase projects
-      },
+      { protocol: "https", hostname: "media.dmf-talents.de", pathname: "/**" },
       {
         protocol: "https",
         hostname: "images.unsplash.com", // Common placeholder source
@@ -95,9 +91,9 @@ const nextConfig: NextConfig = {
               "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://static.cloudflareinsights.com https://challenges.cloudflare.com",
               "style-src 'self' 'unsafe-inline'",
               "font-src 'self'",
-              "img-src 'self' data: blob: https://*.supabase.co https://images.unsplash.com https://picsum.photos https://dmf.edu.vn https://*.tile.openstreetmap.org https://media.dmf-talents.de",
-              "media-src 'self' blob: https://*.supabase.co https://media.dmf-talents.de",
-              "connect-src 'self' https://*.supabase.co https://*.tile.openstreetmap.org https://cloudflareinsights.com https://challenges.cloudflare.com https://media.dmf-talents.de",
+              "img-src 'self' data: blob: https://images.unsplash.com https://picsum.photos https://dmf.edu.vn https://*.tile.openstreetmap.org https://media.dmf-talents.de",
+              "media-src 'self' blob: https://media.dmf-talents.de",
+              "connect-src 'self' https://*.tile.openstreetmap.org https://cloudflareinsights.com https://challenges.cloudflare.com https://media.dmf-talents.de",
               "frame-src https://www.youtube-nocookie.com https://challenges.cloudflare.com",
               "frame-ancestors 'self'",
               "form-action 'self'",

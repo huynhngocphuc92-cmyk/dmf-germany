@@ -1,3 +1,5 @@
+Historical PostgreSQL recovery only. See cloudflare.md for the live D1 and R2 procedure.
+
 DMF logical backup and local recovery drill
 =========================================
 

@@ -1,7 +1,7 @@
 import { MetadataRoute } from "next";
 import { getPublishedSitemapPosts } from "@/app/admin/posts/actions";
 import { isNoindexBlogSlug } from "@/lib/blog/seo-taxonomy";
-import { getFeaturedCandidates } from "@/lib/supabase/candidates";
+import { getFeaturedCandidates } from "@/lib/db/candidates";
 import { mergeWithDmfPoolCandidates } from "@/lib/candidates/dmf-pool-data";
 import { PUBLIC_ROUTES, siteUrl } from "@/lib/site";
 

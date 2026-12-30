@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Sync all 35 compiled blog articles to Supabase 'posts' table.
+Sync all 35 compiled blog articles to Cloudflare D1 'posts' table.
 Sets status to 'published' so they immediately appear on the live website.
 """
 
@@ -14,14 +14,8 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent.parent
 COMPILED_FILE = BASE_DIR / "content" / "compiled" / "all-posts.json"
 
-SUPABASE_URL = os.environ.get("NEXT_PUBLIC_SUPABASE_URL") or os.environ.get("SUPABASE_URL")
-SERVICE_ROLE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
-AUTHOR_ID = os.environ.get("SUPABASE_AUTHOR_ID", "f198e552-d96b-48d6-a537-86f8eec86c8a")
-
-if not SERVICE_ROLE_KEY:
-    raise RuntimeError("Missing required environment variable: SUPABASE_SERVICE_ROLE_KEY")
-if not SUPABASE_URL:
-    raise RuntimeError("Missing required environment variable: NEXT_PUBLIC_SUPABASE_URL or SUPABASE_URL")
+import dmf_d1
+AUTHOR_ID = os.environ.get("DMF_AUTHOR_ID", "f198e552-d96b-48d6-a537-86f8eec86c8a")
 
 POST_COVER_MAPPING = {
     "lagerlogistik-berufskraftfahrer-vietnam-beschv": "/images/blog/dmf-logistik-arbeitsplatz-training.jpg",
@@ -236,40 +230,8 @@ def sync_posts():
         }
         payload.append(post_record)
 
-    url = f"{SUPABASE_URL}/rest/v1/posts?on_conflict=slug"
-    headers = {
-        "apikey": SERVICE_ROLE_KEY,
-        "Authorization": f"Bearer {SERVICE_ROLE_KEY}",
-        "Content-Type": "application/json",
-        "Prefer": "resolution=merge-duplicates"
-    }
-
-    # Upsert in batches of 10 to ensure clean transmission
-    import time
-    batch_size = 10
-    total_synced = 0
-    for i in range(0, len(payload), batch_size):
-        batch = payload[i:i + batch_size]
-        data_bytes = json.dumps(batch, ensure_ascii=False).encode("utf-8")
-        for attempt in range(4):
-            req = urllib.request.Request(url, data=data_bytes, method="POST", headers=headers)
-            try:
-                with urllib.request.urlopen(req, timeout=30) as resp:
-                    total_synced += len(batch)
-                    print(f"Batch {i//batch_size + 1}: synced {len(batch)} posts (Status {resp.status})")
-                    break
-            except urllib.error.HTTPError as e:
-                err_body = e.read().decode()
-                print(f"HTTP Error {e.code} on batch {i}: {err_body}")
-                raise e
-            except Exception as e:
-                if attempt < 3:
-                    print(f"Transient error on batch {i//batch_size + 1} ({e}), retrying...")
-                    time.sleep(1.5)
-                else:
-                    raise e
-
-    print(f"\nSUCCESS: Synced all {total_synced} posts to Supabase table 'posts' with status 'published'!")
+    dmf_d1.upsert_posts(payload)
+    print(f"Saved {len(payload)} posts to D1.")
 
     # Explicitly update pre-existing posts with dedicated photographic covers
     pre_existing_updates = [
@@ -278,32 +240,15 @@ def sync_posts():
         ("qualitaetssicherung-durch-sprache-wie-dmf-vietnam-ihre-zukuenftigen-fachkraefte-vorbereitet", POST_COVER_MAPPING["qualitaetssicherung-durch-sprache-wie-dmf-vietnam-ihre-zukuenftigen-fachkraefte-vorbereitet"])
     ]
     for pe_slug, pe_cover in pre_existing_updates:
-        patch_url = f"{SUPABASE_URL}/rest/v1/posts?slug=eq.{pe_slug}"
-        patch_payload = json.dumps({"cover_image": pe_cover, "status": "published"}).encode("utf-8")
-        patch_headers = {
-            "apikey": SERVICE_ROLE_KEY,
-            "Authorization": f"Bearer {SERVICE_ROLE_KEY}",
-            "Content-Type": "application/json"
-        }
-        patch_req = urllib.request.Request(patch_url, data=patch_payload, method="PATCH", headers=patch_headers)
-        with urllib.request.urlopen(patch_req) as p_resp:
-            print(f"Updated pre-existing post [{pe_slug}] cover -> {pe_cover} (Status {p_resp.status})")
-
-    # Verify query
-    verify_url = f"{SUPABASE_URL}/rest/v1/posts?select=slug,title,status,cover_image,published_at&order=published_at.desc"
-    verify_req = urllib.request.Request(verify_url, headers={
-        "apikey": SERVICE_ROLE_KEY,
-        "Authorization": f"Bearer {SERVICE_ROLE_KEY}"
-    })
-    with urllib.request.urlopen(verify_req) as resp:
-        online_posts = json.loads(resp.read().decode())
-        print(f"\nTotal posts currently published in Supabase: {len(online_posts)}")
-        svg_count = sum(1 for op in online_posts if (op.get("cover_image") or "").endswith(".svg"))
-        none_count = sum(1 for op in online_posts if not op.get("cover_image"))
-        jpg_count = sum(1 for op in online_posts if (op.get("cover_image") or "").endswith((".jpg", ".png", ".webp")))
-        print(f"Audit: {jpg_count} Photographic Covers, {svg_count} SVGs, {none_count} None/Missing")
-        for op in online_posts[:5]:
-            print(f"  * {op['published_at'][:10]} | [{op['status']}] {op['slug']} -> {op.get('cover_image')}")
+        dmf_d1.query("UPDATE posts SET cover_image=?,status='published' WHERE slug=?", [pe_cover, pe_slug])
+    online_posts = dmf_d1.posts()
+    print(f"\nTotal posts currently published in Cloudflare D1: {len(online_posts)}")
+    svg_count = sum(1 for op in online_posts if (op.get("cover_image") or "").endswith(".svg"))
+    none_count = sum(1 for op in online_posts if not op.get("cover_image"))
+    jpg_count = sum(1 for op in online_posts if (op.get("cover_image") or "").endswith((".jpg", ".png", ".webp")))
+    print(f"Audit: {jpg_count} Photographic Covers, {svg_count} SVGs, {none_count} None/Missing")
+    for op in online_posts[:5]:
+        print(f"  * {op['published_at'][:10]} | [{op['status']}] {op['slug']} -> {op.get('cover_image')}")
 
 if __name__ == "__main__":
     sync_posts()

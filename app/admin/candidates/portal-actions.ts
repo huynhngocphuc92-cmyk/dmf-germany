@@ -1,7 +1,18 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { createPrivilegedAdminClient, requireAdmin } from "@/lib/auth/admin";
+import { requireAdmin } from "@/lib/auth/admin";
+import { createAdminCandidate, updateAdminCandidate } from "@/lib/db/candidates";
+import {
+  createStudentInviteCode,
+  getStudentProfileById,
+  listAllStudentDocuments,
+  listAllStudentLetters,
+  listAllStudentProfiles,
+  listStudentInviteCodes,
+  reviewStudentDocument,
+  updateStudentProfileRecord,
+} from "@/lib/db/student-portal";
 import {
   hydrateDocumentsWithSignedUrls,
   hydrateProfileVideoSignedUrl,
@@ -25,31 +36,20 @@ export async function getAdminPortalOverview(): Promise<{
   inviteCodes: StudentInviteCode[];
 }> {
   try {
-    const { supabase } = await requireAdmin();
-    const storageClient = await createPrivilegedAdminClient();
-    const [profilesRes, docsRes, lettersRes, codesRes] = await Promise.all([
-      supabase.from("student_profiles").select("*").order("updated_at", { ascending: false }),
-      supabase.from("student_documents").select("*").order("created_at", { ascending: false }),
-      supabase
-        .from("student_motivation_letters")
-        .select("*")
-        .order("updated_at", { ascending: false }),
-      supabase.from("student_invite_codes").select("*").order("created_at", { ascending: false }),
+    await requireAdmin();
+    const [rawProfiles, rawDocs, letters, inviteCodes] = await Promise.all([
+      listAllStudentProfiles(),
+      listAllStudentDocuments(),
+      listAllStudentLetters(),
+      listStudentInviteCodes(),
     ]);
 
-    const rawProfiles = (profilesRes.data as StudentProfile[]) || [];
-    const rawDocs = (docsRes.data as StudentDocument[]) || [];
     const [profiles, documents] = await Promise.all([
-      Promise.all(rawProfiles.map((p) => hydrateProfileVideoSignedUrl(storageClient, p))),
-      hydrateDocumentsWithSignedUrls(storageClient, rawDocs),
+      Promise.all(rawProfiles.map((p) => hydrateProfileVideoSignedUrl(p))),
+      hydrateDocumentsWithSignedUrls(rawDocs),
     ]);
 
-    return {
-      profiles,
-      documents,
-      letters: (lettersRes.data as StudentMotivationLetter[]) || [],
-      inviteCodes: (codesRes.data as StudentInviteCode[]) || [],
-    };
+    return { profiles, documents, letters, inviteCodes };
   } catch {
     return {
       profiles: [],
@@ -67,32 +67,24 @@ export async function createStudentInviteCodeAction(input: {
   max_uses: number;
 }): Promise<{ success: boolean; error: string | null; data?: StudentInviteCode }> {
   try {
-    const { supabase, user } = await requireAdmin();
+    const { user } = await requireAdmin();
     const cleanCode = input.code.trim().toUpperCase();
     if (cleanCode.length < 4 || cleanCode.length > 40) {
       return { success: false, error: "Mã học viên phải từ 4 đến 40 ký tự." };
     }
 
-    const { data, error } = await supabase
-      .from("student_invite_codes")
-      .insert({
-        code: cleanCode,
-        description: input.description?.trim() || null,
-        program_track: input.program_track || null,
-        max_uses: Math.max(1, input.max_uses || 20),
-        created_by: user.id,
-      })
-      .select("*")
-      .single();
-
-    if (error) {
-      return { success: false, error: "Không thể tạo mã (có thể mã đã tồn tại)." };
-    }
+    const data = await createStudentInviteCode({
+      code: cleanCode,
+      description: input.description?.trim() || null,
+      program_track: input.program_track || null,
+      max_uses: Math.max(1, input.max_uses || 20),
+      created_by: user.id,
+    });
 
     revalidatePath("/admin/candidates");
-    return { success: true, error: null, data: data as StudentInviteCode };
+    return { success: true, error: null, data };
   } catch {
-    return { success: false, error: "Lỗi xác thực quyền Admin." };
+    return { success: false, error: "Không thể tạo mã (có thể mã đã tồn tại)." };
   }
 }
 
@@ -101,13 +93,13 @@ export async function toggleStudentAiAccessAction(
   enabled: boolean
 ): Promise<{ success: boolean; error: string | null }> {
   try {
-    const { supabase } = await requireAdmin();
-    const { error } = await supabase
-      .from("student_profiles")
-      .update({ ai_enabled: enabled, updated_at: new Date().toISOString() })
-      .eq("id", profileId);
-
-    if (error) return { success: false, error: "Không thể cập nhật quyền AI." };
+    await requireAdmin();
+    const updated = await updateStudentProfileRecord({
+      profileId,
+      patch: { ai_enabled: enabled },
+      isAdmin: true,
+    });
+    if (!updated) return { success: false, error: "Không thể cập nhật quyền AI." };
     revalidatePath("/admin/candidates");
     return { success: true, error: null };
   } catch {
@@ -121,18 +113,14 @@ export async function reviewStudentDocumentAction(params: {
   reviewerNote?: string;
 }): Promise<{ success: boolean; error: string | null }> {
   try {
-    const { supabase, user } = await requireAdmin();
-    const { error } = await supabase
-      .from("student_documents")
-      .update({
-        status: params.status,
-        reviewer_note: params.reviewerNote?.trim() || null,
-        reviewed_at: new Date().toISOString(),
-        reviewed_by: user.id,
-      })
-      .eq("id", params.documentId);
-
-    if (error) return { success: false, error: "Không thể cập nhật trạng thái giấy tờ." };
+    const { user } = await requireAdmin();
+    const ok = await reviewStudentDocument({
+      documentId: params.documentId,
+      status: params.status,
+      reviewerNote: params.reviewerNote?.trim() || null,
+      reviewedBy: user.id,
+    });
+    if (!ok) return { success: false, error: "Không thể cập nhật trạng thái giấy tờ." };
     revalidatePath("/admin/candidates");
     return { success: true, error: null };
   } catch {
@@ -140,9 +128,6 @@ export async function reviewStudentDocumentAction(params: {
   }
 }
 
-/**
- * Staged Sync: Duyệt hồ sơ từ Cổng Học Viên (/portal) và đồng bộ sang bảng public.candidates (B2B)
- */
 export async function syncStudentProfileToB2BCandidateAction(params: {
   profileId: string;
   syncStatus: PortalSyncStatus;
@@ -153,19 +138,12 @@ export async function syncStudentProfileToB2BCandidateAction(params: {
   candidateId?: string;
 }> {
   try {
-    const { supabase, user } = await requireAdmin();
-
-    const { data: studentProfile, error: fetchErr } = await supabase
-      .from("student_profiles")
-      .select("*")
-      .eq("id", params.profileId)
-      .single();
-
-    if (fetchErr || !studentProfile) {
+    const { user, db } = await requireAdmin();
+    const sp = await getStudentProfileById(params.profileId);
+    if (!sp) {
       return { success: false, error: "Không tìm thấy hồ sơ học viên." };
     }
 
-    const sp = studentProfile as StudentProfile;
     let linkedCandidateId = sp.candidate_id;
 
     if (params.syncStatus === "approved") {
@@ -178,19 +156,15 @@ export async function syncStudentProfileToB2BCandidateAction(params: {
           }).`
         : null;
 
-      // Check if candidate already exists by ID or email
       if (!linkedCandidateId && sp.email) {
-        const { data: byEmail } = await supabase
-          .from("candidates")
-          .select("id")
-          .eq("email", sp.email.toLowerCase())
-          .maybeSingle();
-        if (byEmail?.id) {
-          linkedCandidateId = byEmail.id;
-        }
+        const byEmail = await db
+          .prepare("SELECT id FROM candidates WHERE lower(email) = lower(?) LIMIT 1")
+          .bind(sp.email)
+          .first<{ id: string }>();
+        if (byEmail?.id) linkedCandidateId = byEmail.id;
       }
 
-      const candidatePayload = {
+      const candidatePayload: Record<string, unknown> = {
         full_name: sp.full_name || "Bewerber DMF",
         email: sp.email,
         phone: sp.phone || null,
@@ -201,60 +175,35 @@ export async function syncStudentProfileToB2BCandidateAction(params: {
         experience_years: sp.experience_years || 0,
         german_level: sp.german_level || "A1",
         avatar_url: sp.avatar_url || null,
-        // Never leak internal private Storage URIs to the public candidates table
         video_url:
           sp.video_url && !sp.video_url.startsWith(STORAGE_URI_PREFIX) ? sp.video_url : null,
-        ...(dsgvoNote ? { publication_consent_note: dsgvoNote } : {}),
-        updated_at: new Date().toISOString(),
       };
+      if (dsgvoNote) candidatePayload.publication_consent_note = dsgvoNote;
 
       if (linkedCandidateId) {
-        const { error: updErr } = await supabase
-          .from("candidates")
-          .update(candidatePayload)
-          .eq("id", linkedCandidateId);
-        if (updErr) {
-          return {
-            success: false,
-            error: "Không thể đồng bộ sang bảng Candidates B2B: " + updErr.message,
-          };
-        }
+        await updateAdminCandidate(linkedCandidateId, candidatePayload);
       } else {
-        const { data: createdCandidate, error: insErr } = await supabase
-          .from("candidates")
-          .insert({
-            ...candidatePayload,
-            visa_status: false,
-            is_featured: false,
-            publication_status: "draft",
-          })
-          .select("id")
-          .single();
-
-        if (insErr || !createdCandidate) {
-          return {
-            success: false,
-            error: "Không thể tạo mới hồ sơ Candidate B2B.",
-          };
-        }
-        linkedCandidateId = createdCandidate.id;
+        const created = await createAdminCandidate({
+          ...candidatePayload,
+          visa_status: false,
+          is_featured: false,
+          publication_status: "draft",
+        });
+        linkedCandidateId = created.id;
       }
     }
 
-    const { error: profileUpdErr } = await supabase
-      .from("student_profiles")
-      .update({
+    await updateStudentProfileRecord({
+      profileId: sp.id,
+      patch: {
         candidate_id: linkedCandidateId,
         sync_status: params.syncStatus,
         admin_feedback: params.adminFeedback?.trim() || null,
         last_synced_at: new Date().toISOString(),
         last_synced_by: user.id,
-      })
-      .eq("id", sp.id);
-
-    if (profileUpdErr) {
-      return { success: false, error: "Không thể cập nhật trạng thái duyệt hồ sơ học viên." };
-    }
+      },
+      isAdmin: true,
+    });
 
     revalidatePath("/admin/candidates");
     if (linkedCandidateId) {

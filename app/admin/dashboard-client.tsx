@@ -34,7 +34,7 @@ import {
   AlertCircle,
   Newspaper,
 } from "lucide-react";
-import type { User } from "@supabase/supabase-js";
+import type { AppUser as User } from "@/lib/auth/types";
 import type { DashboardStats } from "./dashboard-actions";
 import {
   categoryColors,

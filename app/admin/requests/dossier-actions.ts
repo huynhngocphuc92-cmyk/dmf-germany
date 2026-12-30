@@ -1,7 +1,13 @@
 "use server";
 
-import { createPrivilegedAdminClient, requireAdmin } from "@/lib/auth/admin";
 import type { GermanLevel } from "@/app/admin/candidates/types";
+import { requireAdmin } from "@/lib/auth/admin";
+import { listAdminCandidates } from "@/lib/db/candidates";
+import {
+  listAllStudentDocuments,
+  listAllStudentLetters,
+  listAllStudentProfiles,
+} from "@/lib/db/student-portal";
 import { generateDin5008MotivationLetter } from "@/lib/portal/ai-service";
 import { hydrateDocumentsWithSignedUrls, hydrateProfileVideoSignedUrl } from "@/lib/portal/storage";
 import type {
@@ -11,25 +17,9 @@ import type {
   StudentProfile,
 } from "@/lib/portal/types";
 
-interface CandidateTableRow {
-  id: string;
-  full_name: string;
-  email: string | null;
-  phone: string | null;
-  category: string;
-  profession: string | null;
-  experience_years: number | null;
-  german_level: string;
-  visa_status: boolean | null;
-  avatar_url: string | null;
-  video_url: string | null;
-  cv_url: string | null;
-  notes: string | null;
-  created_at: string;
-  updated_at: string;
-}
-
-function mapB2BCandidateToFallbackProfile(c: CandidateTableRow): StudentProfile {
+function mapB2BCandidateToFallbackProfile(
+  c: Awaited<ReturnType<typeof listAdminCandidates>>[number]
+): StudentProfile {
   const validTracks: ProgramTrack[] = ["azubi", "skilled", "studium", "seasonal"];
   const track: ProgramTrack = validTracks.includes(c.category as ProgramTrack)
     ? (c.category as ProgramTrack)
@@ -65,7 +55,7 @@ function mapB2BCandidateToFallbackProfile(c: CandidateTableRow): StudentProfile 
     address_street: "",
     address_city: "Ho-Chi-Minh-Stadt",
     address_country: "Vietnam",
-    avatar_url: c.avatar_url,
+    avatar_url: c.avatar_url ?? null,
     target_profession: c.profession || "",
     experience_years: c.experience_years || 0,
     german_level: level,
@@ -78,12 +68,7 @@ function mapB2BCandidateToFallbackProfile(c: CandidateTableRow): StudentProfile 
         level: "Muttersprache",
         provider: "",
       },
-      {
-        languageVn: "Tiếng Đức",
-        languageDe: "Deutsch",
-        level,
-        provider: "",
-      },
+      { languageVn: "Tiếng Đức", languageDe: "Deutsch", level, provider: "" },
     ],
     special_skills: {
       drivingLicenseDe: "",
@@ -91,20 +76,19 @@ function mapB2BCandidateToFallbackProfile(c: CandidateTableRow): StudentProfile 
       professionalSkillsDe: "",
       hobbiesDe: "",
     },
-    video_url: c.video_url,
+    video_url: c.video_url ?? null,
     interview_script_de: "",
     interview_qa: [],
     signature_data_url: null,
     signature_place: "Ho-Chi-Minh-Stadt",
     signature_updated_at: null,
-    // Do not infer electronic DSGVO or § 81a Vollmacht consent from visa_status
     dsgvo_consent_accepted: false,
     dsgvo_consent_signed_at: null,
     vollmacht_accepted: false,
     vollmacht_signed_at: null,
     vollmacht_employer_name: "",
     sync_status: "approved",
-    admin_feedback: c.notes,
+    admin_feedback: c.notes ?? null,
     last_synced_at: c.updated_at,
     last_synced_by: null,
     created_at: c.created_at,
@@ -118,49 +102,31 @@ export async function getRequestDossierBundle(): Promise<{
   letters: StudentMotivationLetter[];
 }> {
   try {
-    const { supabase } = await requireAdmin();
-    const storageClient = await createPrivilegedAdminClient();
-    const [profilesRes, docsRes, lettersRes, candidatesRes] = await Promise.all([
-      supabase.from("student_profiles").select("*").order("updated_at", { ascending: false }),
-      supabase.from("student_documents").select("*").order("created_at", { ascending: false }),
-      supabase
-        .from("student_motivation_letters")
-        .select("*")
-        .order("updated_at", { ascending: false }),
-      supabase.from("candidates").select("*").order("updated_at", { ascending: false }),
+    await requireAdmin();
+    const [rawPortalProfiles, rawDocs, letters, candidates] = await Promise.all([
+      listAllStudentProfiles(),
+      listAllStudentDocuments(),
+      listAllStudentLetters(),
+      listAdminCandidates(),
     ]);
 
-    const rawPortalProfiles = ((profilesRes.data as StudentProfile[]) || []).map((p) => ({
-      ...p,
-      education_history: Array.isArray(p.education_history) ? p.education_history : [],
-      work_experience: Array.isArray(p.work_experience) ? p.work_experience : [],
-      language_skills: Array.isArray(p.language_skills) ? p.language_skills : [],
-      interview_qa: Array.isArray(p.interview_qa) ? p.interview_qa : [],
-      special_skills: p.special_skills || {
-        drivingLicenseDe: "",
-        edvSkillsDe: "",
-        professionalSkillsDe: "",
-        hobbiesDe: "",
-      },
-    }));
-
     const [portalProfiles, hydratedDocs] = await Promise.all([
-      Promise.all(rawPortalProfiles.map((p) => hydrateProfileVideoSignedUrl(storageClient, p))),
-      hydrateDocumentsWithSignedUrls(storageClient, (docsRes.data as StudentDocument[]) || []),
+      Promise.all(rawPortalProfiles.map((p) => hydrateProfileVideoSignedUrl(p))),
+      hydrateDocumentsWithSignedUrls(rawDocs),
     ]);
 
     const linkedCandidateIds = new Set(
       portalProfiles.map((p) => p.candidate_id).filter((id): id is string => Boolean(id))
     );
 
-    const b2bFallbacks = ((candidatesRes.data as CandidateTableRow[]) || [])
+    const b2bFallbacks = candidates
       .filter((c) => !linkedCandidateIds.has(c.id))
       .map(mapB2BCandidateToFallbackProfile);
 
     return {
       profiles: [...portalProfiles, ...b2bFallbacks],
       documents: hydratedDocs,
-      letters: (lettersRes.data as StudentMotivationLetter[]) || [],
+      letters,
     };
   } catch {
     return {

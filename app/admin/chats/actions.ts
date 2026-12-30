@@ -1,12 +1,13 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { createPrivilegedAdminClient } from "@/lib/auth/admin";
-import { generateText, textProvider } from "@/lib/ai/text";
-
-// ============================================
-// TYPES
-// ============================================
+import { runWithOpenRouterFallback } from "@/lib/ai/openrouter";
+import { requireAdmin } from "@/lib/auth/admin";
+import {
+  deleteChatSessionById,
+  getChatSessionBySessionId,
+  listChatSessions,
+} from "@/lib/db/requests";
 
 export interface ChatMessage {
   id: string;
@@ -46,30 +47,11 @@ export interface ChatLeadAnalysis {
   followUpEmailDraft: string;
 }
 
-// ============================================
-// SUPABASE CLIENT
-// ============================================
-
-// ============================================
-// ACTIONS
-// ============================================
-
 export async function getChatSessions(): Promise<ChatSession[]> {
   try {
-    const supabase = await createPrivilegedAdminClient();
-    if (!supabase) return [];
-
-    const { data, error } = await supabase
-      .from("chat_sessions")
-      .select("*")
-      .order("updated_at", { ascending: false });
-
-    if (error) {
-      console.error("[Chats] Error fetching sessions:", error.message);
-      return [];
-    }
-
-    return data || [];
+    await requireAdmin();
+    const { sessions } = await listChatSessions();
+    return sessions;
   } catch {
     return [];
   }
@@ -77,21 +59,8 @@ export async function getChatSessions(): Promise<ChatSession[]> {
 
 export async function getChatSession(sessionId: string): Promise<ChatSession | null> {
   try {
-    const supabase = await createPrivilegedAdminClient();
-    if (!supabase) return null;
-
-    const { data, error } = await supabase
-      .from("chat_sessions")
-      .select("*")
-      .eq("session_id", sessionId)
-      .single();
-
-    if (error) {
-      console.error("[Chats] Error fetching session:", error.message);
-      return null;
-    }
-
-    return data;
+    await requireAdmin();
+    return await getChatSessionBySessionId(sessionId);
   } catch {
     return null;
   }
@@ -108,32 +77,22 @@ export async function getChatStats(): Promise<ChatStats> {
   };
 
   try {
-    const supabase = await createPrivilegedAdminClient();
-    if (!supabase) return defaultStats;
-
-    const { data, error } = await supabase.from("chat_sessions").select("*");
-
-    if (error || !data) {
-      console.error("[Chats] Error fetching stats:", error?.message);
-      return defaultStats;
-    }
+    await requireAdmin();
+    const { sessions } = await listChatSessions();
 
     const now = new Date();
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const totalMessages = sessions.reduce((sum, s) => sum + (s.message_count || 0), 0);
 
-    const totalMessages = data.reduce((sum, s) => sum + (s.message_count || 0), 0);
-
-    const stats: ChatStats = {
-      totalSessions: data.length,
+    return {
+      totalSessions: sessions.length,
       totalMessages,
-      avgMessagesPerSession: data.length > 0 ? Math.round(totalMessages / data.length) : 0,
-      sessionsToday: data.filter((s) => new Date(s.created_at) >= today).length,
-      sessionsThisWeek: data.filter((s) => new Date(s.created_at) >= weekAgo).length,
-      sessionsWithLeads: data.filter((s) => s.lead_email).length,
+      avgMessagesPerSession: sessions.length > 0 ? Math.round(totalMessages / sessions.length) : 0,
+      sessionsToday: sessions.filter((s) => new Date(s.created_at) >= today).length,
+      sessionsThisWeek: sessions.filter((s) => new Date(s.created_at) >= weekAgo).length,
+      sessionsWithLeads: sessions.filter((s) => s.lead_email).length,
     };
-
-    return stats;
   } catch {
     return defaultStats;
   }
@@ -141,16 +100,9 @@ export async function getChatStats(): Promise<ChatStats> {
 
 export async function deleteChatSession(id: string): Promise<boolean> {
   try {
-    const supabase = await createPrivilegedAdminClient();
-    if (!supabase) return false;
-
-    const { error } = await supabase.from("chat_sessions").delete().eq("id", id);
-
-    if (error) {
-      console.error("[Chats] Error deleting session:", error.message);
-      return false;
-    }
-
+    await requireAdmin();
+    const ok = await deleteChatSessionById(id);
+    if (!ok) return false;
     revalidatePath("/admin/chats");
     revalidatePath("/admin");
     return true;
@@ -217,28 +169,19 @@ function buildFallbackChatAnalysis(session: ChatSession): ChatLeadAnalysis {
 export async function analyzeChatSessionWithAI(
   sessionId: string
 ): Promise<ChatLeadAnalysis | null> {
-  let supabase;
+  let typedSession: ChatSession | null;
   try {
-    supabase = await createPrivilegedAdminClient();
+    await requireAdmin();
+    typedSession = await getChatSessionBySessionId(sessionId);
   } catch {
     return null;
   }
-  if (!supabase) return null;
+  if (!typedSession) return null;
 
-  const { data: session, error } = await supabase
-    .from("chat_sessions")
-    .select("*")
-    .eq("session_id", sessionId)
-    .single();
-
-  if (error || !session) {
-    return null;
-  }
-
-  const typedSession = session as ChatSession;
   const fallback = buildFallbackChatAnalysis(typedSession);
+  const apiKey = process.env.OPENROUTER_API_KEY?.trim();
 
-  if (!textProvider() || !typedSession.messages || typedSession.messages.length === 0) {
+  if (!apiKey || !typedSession.messages || typedSession.messages.length === 0) {
     return fallback;
   }
 
@@ -261,7 +204,8 @@ Antworte AUSSCHLIESSLICH als valides JSON-Objekt:
 }`;
 
   try {
-    const { text } = await generateText(
+    const { text } = await runWithOpenRouterFallback(
+      apiKey,
       [
         { role: "system", content: systemPrompt },
         {

@@ -1,37 +1,20 @@
 import { redirect } from "next/navigation";
-import { createClient } from "@/utils/supabase/server";
+import { isAdminUser } from "@/lib/auth/admin-policy";
+import { getSessionUser } from "@/lib/auth/session";
 import { getDashboardStats, getMockDashboardStats } from "./dashboard-actions";
 import { AdminDashboardClient } from "./dashboard-client";
 
-// ============================================
-// ADMIN DASHBOARD (Server Component)
-// ============================================
+export const dynamic = "force-dynamic";
 
-export default async function AdminDashboard() {
-  const supabase = await createClient();
-
-  // Get current user (server-side)
-  const {
-    data: { user },
-    error,
-  } = await supabase.auth.getUser();
-
-  // Double-check authentication
-  if (error || !user) {
+export default async function AdminDashboardPage() {
+  const user = await getSessionUser();
+  if (!isAdminUser(user)) {
     redirect("/login");
   }
 
-  // Fetch dashboard stats
-  const { data: stats } = await getDashboardStats();
+  const { data: realStats, error } = await getDashboardStats();
+  const isDemo = Boolean(error || !realStats || realStats.totalCandidates === 0);
+  const stats = isDemo ? await getMockDashboardStats() : realStats!;
 
-  // Use mock data if no real data available or error occurred
-  const dashboardStats = stats && stats.totalCandidates > 0 ? stats : await getMockDashboardStats();
-
-  return (
-    <AdminDashboardClient
-      user={user}
-      stats={dashboardStats}
-      isUsingMockData={!stats || stats.totalCandidates === 0}
-    />
-  );
+  return <AdminDashboardClient stats={stats} user={user} isUsingMockData={isDemo} />;
 }

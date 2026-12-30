@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { BRANCHEN_SLUGS, getBrancheBySlug } from "@/lib/content/branchen";
-import { getFeaturedCandidates } from "@/lib/supabase/candidates";
+import { getFeaturedCandidates } from "@/lib/db/candidates";
 import { mergeWithDmfPoolCandidates } from "@/lib/candidates/dmf-pool-data";
 import { loadAssets } from "@/lib/theme-helpers";
 import { pageMetadata, siteUrl, SITE_NAME, SITE_URL } from "@/lib/site";

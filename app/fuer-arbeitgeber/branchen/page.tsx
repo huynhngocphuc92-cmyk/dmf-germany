@@ -3,6 +3,8 @@ import { BRANCHEN_CONFIGS } from "@/lib/content/branchen";
 import { loadAssets } from "@/lib/theme-helpers";
 import { BranchenHubClient } from "./branchen-hub-client";
 
+export const dynamic = "force-dynamic";
+
 export const metadata = pageMetadata(
   "/fuer-arbeitgeber/branchen",
   "Branchenlösungen: Fachkräfte & Azubis aus Vietnam nach Sektor",

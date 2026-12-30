@@ -1,21 +1,29 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import type { AppUser } from "@/lib/auth/types";
+import type { D1DatabaseLike } from "@/lib/db/d1";
+import { createTestD1 } from "./helpers/d1-test";
 
 const mocks = vi.hoisted(() => ({
-  getUser: vi.fn(),
-  createServiceClient: vi.fn(),
-  from: vi.fn(),
-  rpc: vi.fn(),
-  intakeClient: vi.fn(),
+  getSessionUser: vi.fn<() => Promise<AppUser | null>>(),
+  saveChatSession: vi.fn(),
+  receiveIntake: vi.fn(),
   dispatch: vi.fn(),
+  prepareCount: 0,
 }));
+
 vi.mock("server-only", () => ({}));
-vi.mock("@/utils/supabase/server", () => ({
-  createClient: async () => ({ auth: { getUser: mocks.getUser }, from: mocks.from }),
+vi.mock("@/lib/auth/session", () => ({
+  getSessionUser: mocks.getSessionUser,
 }));
-vi.mock("@supabase/supabase-js", () => ({ createClient: mocks.createServiceClient }));
-vi.mock("@/utils/supabase/public", () => ({ createPublicClient: () => ({ rpc: mocks.rpc }) }));
-vi.mock("@/lib/supabase/intake", () => ({ createIntakeClient: mocks.intakeClient }));
+vi.mock("@/lib/db/intake", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/db/intake")>();
+  return {
+    ...actual,
+    saveChatSession: mocks.saveChatSession,
+    receiveIntake: mocks.receiveIntake,
+  };
+});
 vi.mock("@/lib/rate-limit", () => ({
   checkRateLimit: async () => ({ success: true }),
   getClientIp: () => "fixture",
@@ -31,6 +39,7 @@ vi.mock("next/server", async (original) => ({
 }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
+import { setTestD1 } from "@/lib/db/d1";
 import { GET as getChats, POST as saveChat } from "@/app/api/chat/history/route";
 import { GET as getLeads, POST as submitLead } from "@/app/api/leads/route";
 import * as chats from "@/app/admin/chats/actions";
@@ -44,7 +53,6 @@ import {
 } from "@/app/admin/candidates/actions";
 import { retryNotification } from "@/app/admin/notifications/actions";
 import { getDashboardStats } from "@/app/admin/dashboard-actions";
-
 import { getPosts, createPost, deletePost } from "@/app/admin/posts/actions";
 import { getInquiries, updateInquiryStatus } from "@/app/admin/requests/actions";
 import { getSiteConfigs, updateSiteConfig } from "@/actions/theme-actions";
@@ -52,34 +60,73 @@ import { GET as getBlogTopics } from "@/app/api/admin/blog-writer/topics/route";
 import { GET as getBlogImages } from "@/app/api/admin/blog-writer/images/route";
 import { POST as generateBlog } from "@/app/api/admin/blog-writer/generate/route";
 
-const admin = { id: "00000000-0000-4000-8000-000000000001", app_metadata: { role: "admin" } };
-const rows = [
-  { id: "fixture", email: "fixture@example.invalid", status: "new", created_at: "2026-09-01" },
-];
+const admin: AppUser = {
+  id: "00000000-0000-4000-8000-000000000001",
+  email: "admin@example.invalid",
+  role: "admin",
+  account_type: "admin",
+  is_anonymous: false,
+  email_confirmed_at: "2026-09-01T00:00:00Z",
+  app_metadata: { role: "admin" },
+  user_metadata: {},
+  created_at: "2026-09-01T00:00:00Z",
+};
+
+const nonAdmin: AppUser = {
+  ...admin,
+  id: "ordinary",
+  email: "ordinary@example.invalid",
+  role: "user",
+  account_type: "student",
+  app_metadata: { role: "user" },
+};
+
+let fixture: ReturnType<typeof createTestD1>;
 
 beforeEach(() => {
-  vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://fixture.supabase.co");
-  vi.stubEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY", "fixture-anon-key");
-  vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "fixture-service-key");
-  mocks.getUser.mockResolvedValue({ data: { user: null }, error: null });
-  const result = { data: rows, error: null, count: 1 };
-  const query = {
-    select: vi.fn().mockReturnThis(),
-    order: vi.fn().mockReturnThis(),
-    eq: vi.fn().mockReturnThis(),
-    range: vi.fn().mockResolvedValue(result),
-    single: vi.fn().mockResolvedValue({ ...result, data: rows[0] }),
-    update: vi.fn().mockReturnThis(),
-    delete: vi.fn().mockReturnThis(),
-    upsert: vi.fn().mockResolvedValue({ error: null }),
-    then: (resolve: (value: typeof result) => unknown) => Promise.resolve(result).then(resolve),
+  mocks.prepareCount = 0;
+  mocks.getSessionUser.mockReset().mockResolvedValue(null);
+  mocks.saveChatSession.mockReset().mockResolvedValue(true);
+  mocks.receiveIntake.mockReset().mockResolvedValue({ duplicate: false });
+  mocks.dispatch.mockReset();
+
+  fixture = createTestD1();
+  fixture.rawDb
+    .prepare(
+      `INSERT INTO leads (id, email, source, status, created_at, updated_at)
+       VALUES ('fixture', 'fixture@example.invalid', 'chatbot', 'new', '2026-09-01T00:00:00Z', '2026-09-01T00:00:00Z')`
+    )
+    .run();
+  fixture.rawDb
+    .prepare(
+      `INSERT INTO chat_sessions (id, session_id, messages, message_count, created_at, updated_at)
+       VALUES ('fixture', 'fixture', '[]', 0, '2026-09-01T00:00:00Z', '2026-09-01T00:00:00Z')`
+    )
+    .run();
+  fixture.rawDb
+    .prepare(
+      `INSERT INTO candidates (
+        id, full_name, profession, experience_years, german_level, visa_status, is_featured,
+        email, category, publication_status, created_at, updated_at
+      ) VALUES (?, 'Original Name', 'Elektriker', 3, 'B1', 1, 1, 'candidate@example.invalid', 'skilled', 'draft', '2026-09-01T00:00:00Z', '2026-09-01T00:00:00Z')`
+    )
+    .run(admin.id);
+
+  const tracked: D1DatabaseLike = {
+    prepare(sql: string) {
+      mocks.prepareCount += 1;
+      return fixture.d1.prepare(sql);
+    },
+    batch: (stmts) => fixture.d1.batch(stmts),
+    exec: (sql) => fixture.d1.exec(sql),
   };
-  mocks.from.mockReturnValue(query);
-  mocks.intakeClient.mockReturnValue({
-    rpc: (...args: unknown[]) => ({ abortSignal: () => mocks.rpc(...args) }),
-  });
-  mocks.rpc.mockResolvedValue({ data: true, error: null });
-  mocks.createServiceClient.mockReturnValue({ from: mocks.from });
+  setTestD1(tracked);
+});
+
+afterEach(() => {
+  setTestD1(null);
+  fixture.close();
+  vi.unstubAllEnvs();
 });
 
 describe.each([
@@ -87,39 +134,32 @@ describe.each([
   ["leads", getLeads],
 ] as const)("%s GET", (_name, handler) => {
   it.each([
-    ["anonymous", null, null, 401],
-    ["invalid session", admin, new Error("expired"), 401],
-    ["non-admin", { id: "ordinary", app_metadata: {} }, null, 403],
-    [
-      "spoofed metadata",
-      { id: "ordinary", app_metadata: {}, user_metadata: { role: "admin" } },
-      null,
-      403,
-    ],
-    ["anonymous auth user", { ...admin, is_anonymous: true }, null, 403],
-  ])("denies %s before creating a privileged client", async (_label, user, error, status) => {
-    mocks.getUser.mockResolvedValue({ data: { user }, error });
+    ["anonymous", null, 401],
+    ["non-admin", nonAdmin, 403],
+    ["spoofed metadata", { ...nonAdmin, user_metadata: { role: "admin" } }, 403],
+    ["anonymous auth user", { ...admin, is_anonymous: true }, 403],
+  ])("denies %s before touching D1", async (_label, user, status) => {
+    mocks.getSessionUser.mockResolvedValue(user);
     const response = await handler(new NextRequest("http://localhost/api?limit=1"));
     expect(response.status).toBe(status);
-    expect(mocks.createServiceClient).not.toHaveBeenCalled();
-    expect(mocks.from).not.toHaveBeenCalled();
+    expect(mocks.prepareCount).toBe(0);
   });
 
   it("allows a verified administrator and prevents shared caching", async () => {
-    mocks.getUser.mockResolvedValue({ data: { user: admin }, error: null });
+    mocks.getSessionUser.mockResolvedValue(admin);
     const response = await handler(new NextRequest("http://localhost/api?limit=1"));
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ total: 1, limit: 1, offset: 0 });
     expect(response.headers.get("cache-control")).toContain("no-store");
-    expect(mocks.from).toHaveBeenCalledOnce();
+    expect(mocks.prepareCount).toBeGreaterThan(0);
   });
 
   it.each(["limit=-1", "limit=101", "limit=1oops", "offset=-1"])(
     "rejects invalid pagination: %s",
     async (query) => {
-      mocks.getUser.mockResolvedValue({ data: { user: admin }, error: null });
+      mocks.getSessionUser.mockResolvedValue(admin);
       expect((await handler(new NextRequest(`http://localhost/api?${query}`))).status).toBe(400);
-      expect(mocks.from).not.toHaveBeenCalled();
+      expect(mocks.prepareCount).toBe(0);
     }
   );
 });
@@ -164,28 +204,29 @@ describe("direct Server Action authorization", () => {
     () => getSiteConfigs(),
     () => updateSiteConfig("fixture", "value"),
   ];
-  it.each([null, { id: "ordinary", app_metadata: {} }])(
-    "denies direct private reads/writes for %j",
-    async (user) => {
-      mocks.getUser.mockResolvedValue({ data: { user }, error: null });
-      vi.spyOn(console, "error").mockImplementation(() => {});
-      for (const action of actions) {
-        // Some legacy actions return an error result; others reject. Neither may access the DB.
-        await action().catch(() => undefined);
-      }
-      expect(mocks.createServiceClient).not.toHaveBeenCalled();
-      expect(mocks.from).not.toHaveBeenCalled();
-      expect(mocks.intakeClient).not.toHaveBeenCalled();
-      expect(mocks.dispatch).not.toHaveBeenCalled();
-      vi.restoreAllMocks();
+
+  it.each([null, nonAdmin])("denies direct private reads/writes for %j", async (user) => {
+    mocks.getSessionUser.mockResolvedValue(user);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const action of actions) {
+      // Some actions return an error result; others reject. Neither may access D1.
+      await action().catch(() => undefined);
     }
-  );
+    expect(mocks.prepareCount).toBe(0);
+    expect(mocks.saveChatSession).not.toHaveBeenCalled();
+    expect(mocks.receiveIntake).not.toHaveBeenCalled();
+    expect(mocks.dispatch).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
 
   it("preserves administrator list and CSV workflows", async () => {
-    mocks.getUser.mockResolvedValue({ data: { user: admin }, error: null });
-    expect(await leads.getLeads()).toEqual(rows);
+    mocks.getSessionUser.mockResolvedValue(admin);
+    const list = await leads.getLeads();
+    expect(list).toHaveLength(1);
+    expect(list[0].email).toBe("fixture@example.invalid");
     expect(await leads.exportLeadsCSV()).toContain("fixture@example.invalid");
-    expect(await chats.getChatSession("fixture")).toEqual(rows[0]);
+    const session = await chats.getChatSession("fixture");
+    expect(session?.session_id).toBe("fixture");
     expect(await leads.updateLeadStatus("fixture", "contacted")).toBe(true);
   });
 });
@@ -200,7 +241,7 @@ it("preserves anonymous chatbot saves", async () => {
   expect(await response.json()).toEqual({ success: true, saved: true });
   expect(response.cookies.get("dmf_chat_owner")?.value).toMatch(/^[a-f0-9]{64}$/);
   expect(response.headers.get("set-cookie")).toContain("HttpOnly");
-  expect(mocks.createServiceClient).not.toHaveBeenCalled();
+  expect(mocks.prepareCount).toBe(0);
 });
 
 it("uses the HttpOnly owner cookie, ignoring a forged owner in the payload", async () => {
@@ -217,14 +258,16 @@ it("uses the HttpOnly owner cookie, ignoring a forged owner in the payload", asy
     })
   );
   expect(response.status).toBe(200);
-  expect(mocks.rpc).toHaveBeenCalledWith(
-    "dmf_save_chat",
-    expect.objectContaining({ p_owner_token: cookieToken })
+  expect(mocks.saveChatSession).toHaveBeenCalledWith(
+    expect.objectContaining({
+      sessionId: "fixture-session",
+      ownerToken: cookieToken,
+    })
   );
 });
 
 it("denies an unowned chat update without issuing an ownership cookie", async () => {
-  mocks.rpc.mockResolvedValue({ data: false, error: null });
+  mocks.saveChatSession.mockResolvedValue(false);
   const response = await saveChat(
     new NextRequest("http://localhost/api/chat/history", {
       method: "POST",
@@ -235,8 +278,8 @@ it("denies an unowned chat update without issuing an ownership cookie", async ()
   expect(response.cookies.get("dmf_chat_owner")).toBeUndefined();
 });
 
-it("accepts anonymous lead intake through the durable server RPC", async () => {
-  mocks.rpc.mockResolvedValue({ data: { duplicate: false }, error: null });
+it("accepts anonymous lead intake through durable D1 persistence", async () => {
+  mocks.receiveIntake.mockResolvedValue({ duplicate: false });
   const response = await submitLead(
     new NextRequest("http://localhost/api/leads", {
       method: "POST",
@@ -249,19 +292,14 @@ it("accepts anonymous lead intake through the durable server RPC", async () => {
     saved: true,
     duplicate: false,
   });
-  expect(mocks.rpc).toHaveBeenCalledWith(
-    "dmf_receive_intake",
-    expect.objectContaining({
-      p_id: expect.any(String),
-      p_kind: "lead",
-      p_payload: { email: "fixture@example.invalid" },
-    })
-  );
-  expect(mocks.from).not.toHaveBeenCalled();
+  expect(mocks.receiveIntake).toHaveBeenCalledWith(expect.any(String), "lead", {
+    email: "fixture@example.invalid",
+  });
+  expect(mocks.prepareCount).toBe(0);
 });
 
 it("reports intake persistence failures instead of a false success", async () => {
-  mocks.rpc.mockResolvedValue({ data: null, error: { message: "PRIVATE_DB_ERROR" } });
+  mocks.receiveIntake.mockRejectedValue(new Error("PRIVATE_DB_ERROR"));
   const response = await submitLead(
     new NextRequest("http://localhost/api/leads", {
       method: "POST",
@@ -280,47 +318,39 @@ it("rejects malformed public input before persistence", async () => {
     })
   );
   expect(response.status).toBe(400);
-  expect(mocks.rpc).not.toHaveBeenCalled();
+  expect(mocks.saveChatSession).not.toHaveBeenCalled();
 });
 
 it.each([getBlogTopics, getBlogImages, generateBlog])(
   "blocks direct AI API calls before privileged access",
   async (handler) => {
-    mocks.getUser.mockResolvedValue({
-      data: { user: { id: "ordinary", app_metadata: {} } },
-      error: null,
-    });
+    mocks.getSessionUser.mockResolvedValue(nonAdmin);
     const response = await handler(
       new NextRequest("http://localhost/api/admin/test", { method: "POST", body: "{}" })
     );
     expect(response.status).toBe(403);
-    expect(mocks.from).not.toHaveBeenCalled();
-    expect(mocks.intakeClient).not.toHaveBeenCalled();
+    expect(mocks.prepareCount).toBe(0);
   }
 );
 
 it("blocks preview admin mutations against the production backend even for a real admin", async () => {
   vi.stubEnv("VERCEL_ENV", "preview");
-  vi.stubEnv("INTAKE_TEST_BACKEND", "true");
-  vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://iihprcuhmilmymlbktpy.supabase.co");
-  mocks.getUser.mockResolvedValue({ data: { user: admin }, error: null });
-  try {
-    expect((await updateSiteConfig("fixture", "value")).error).toBeTruthy();
-    expect((await getLeads(new NextRequest("http://localhost/api/leads"))).status).toBe(403);
-    expect(mocks.from).not.toHaveBeenCalled();
-    expect(mocks.createServiceClient).not.toHaveBeenCalled();
-  } finally {
-    vi.unstubAllEnvs();
-  }
+  vi.stubEnv("INTAKE_TEST_BACKEND", "false");
+  mocks.getSessionUser.mockResolvedValue(admin);
+  expect((await updateSiteConfig("fixture", "value")).error).toBeTruthy();
+  expect((await getLeads(new NextRequest("http://localhost/api/leads"))).status).toBe(403);
+  expect(mocks.prepareCount).toBe(0);
 });
 
 it("candidate partial edits preserve omitted fields and cannot set publication state", async () => {
-  mocks.getUser.mockResolvedValue({ data: { user: admin }, error: null });
+  mocks.getSessionUser.mockResolvedValue(admin);
   const result = await updateCandidate(admin.id, {
     is_featured: false,
     publication_status: "published",
   } as Parameters<typeof updateCandidate>[1]);
   expect(result.success).toBe(true);
-  const query = mocks.from.mock.results[0].value;
-  expect(query.update).toHaveBeenCalledWith({ is_featured: false, updated_at: expect.any(String) });
+  expect(result.data?.is_featured).toBe(false);
+  expect(result.data?.full_name).toBe("Original Name");
+  expect(result.data?.profession).toBe("Elektriker");
+  expect(result.data?.publication_status).toBe("draft");
 });

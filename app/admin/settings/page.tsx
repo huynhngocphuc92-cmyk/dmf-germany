@@ -1,14 +1,9 @@
 import Link from "next/link";
-import { requireAdmin } from "@/lib/auth/admin";
-import { operationsHealth } from "@/lib/ops/health";
 import { textProvider, WORKERS_AI_MODEL } from "@/lib/ai/text";
+import { requireAdmin } from "@/lib/auth/admin";
+import { cloudflareMailEnabled, workerBindings, workersAIEnabled } from "@/lib/cloudflare/services";
 import { teamRecipient } from "@/lib/email/routing";
-import {
-  workerBindings,
-  cloudflareMailEnabled,
-  r2UploadsEnabled,
-  workersAIEnabled,
-} from "@/lib/cloudflare/services";
+import { operationsHealth } from "@/lib/ops/health";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +15,17 @@ export default async function SettingsPage() {
   const queue = checks.notifications;
   const items = [
     [
+      "Cơ sở dữ liệu & Đăng nhập",
+      "Cloudflare D1 · dmf-talents-db (EU)",
+      !!env?.DMF_DB && checks.database.status === "ok",
+    ],
+    [
+      "Hồ sơ riêng học viên",
+      "Cloudflare R2 · dmf-talents-private (EU)",
+      !!env?.DMF_PRIVATE_MEDIA?.put,
+    ],
+    ["Ảnh công khai & Media", "Cloudflare R2 · dmf-talents-media", !!env?.DMF_PUBLIC_MEDIA?.put],
+    [
       "Thư giao dịch",
       cloudflareMailEnabled() ? "Cloudflare Email Sending" : "SMTP / Resend",
       delivery.smtpConfigured && delivery.deliveryEnabled,
@@ -28,11 +34,6 @@ export default async function SettingsPage() {
       "AI văn bản",
       workersAIEnabled() ? WORKERS_AI_MODEL : (textProvider() ?? "Tắt"),
       workersAIEnabled() ? !!env?.AI?.run : !!textProvider(),
-    ],
-    [
-      "Ảnh công khai mới",
-      r2UploadsEnabled() ? "R2 · dmf-talents-media" : "Supabase Storage",
-      r2UploadsEnabled() ? !!env?.DMF_PUBLIC_MEDIA?.put : delivery.databaseConfigured,
     ],
     [
       "Thống kê",
@@ -59,15 +60,14 @@ export default async function SettingsPage() {
       !!(env?.WORKER_SELF_REFERENCE && process.env.DMF_OPS_TOKEN),
     ],
     ["Hủy nhận thư", "Workers KV", !!env?.UNSUBSCRIBES_KV],
-    ["Đăng nhập, dữ liệu và hồ sơ riêng", "Supabase", checks.database.status === "ok"],
   ] as const;
   return (
     <div className="space-y-6 p-6">
       <div>
         <h1 className="text-2xl font-bold text-slate-900">Dịch vụ website</h1>
         <p className="mt-1 text-sm text-slate-600">
-          Cấu hình lấy từ bản triển khai Cloudflare Workers. Trang này kiểm tra kết nối cơ sở dữ
-          liệu và hàng đợi, không gửi thư hoặc gọi mô hình AI.
+          Dữ liệu ứng dụng và tài liệu riêng được lưu trong D1 và R2 tại EU. Trang này kiểm tra cấu
+          hình, kết nối cơ sở dữ liệu và hàng đợi. Khi mở trang, hệ thống không gửi thư hoặc gọi AI.
         </p>
       </div>
       <section className="grid gap-4 rounded-xl border border-slate-200 bg-white p-5 md:grid-cols-3">
@@ -107,7 +107,6 @@ export default async function SettingsPage() {
       <div className="flex flex-wrap gap-5 text-sm text-blue-700 underline">
         <Link href="/admin/analytics">Thống kê</Link>
         <Link href="/admin/requests">Hộp thư quản trị</Link>
-        <Link href="/admin/notifications">Lịch sử gửi thư</Link>
         {process.env.CF_ACCOUNT_ID && (
           <a
             target="_blank"

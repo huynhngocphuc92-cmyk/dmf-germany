@@ -27,3 +27,8 @@ if printf "%s" "$staged_diff" |
   echo "Blocked commit: staged diff contains high-risk secret assignments."
   exit 1
 fi
+
+if printf "%s" "$staged_diff" | rg '^\+.*(eyJ[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{22,}|sb_secret_[A-Za-z0-9_-]{20,})' >/dev/null; then
+  echo "Blocked commit: embedded API credential detected."
+  exit 1
+fi

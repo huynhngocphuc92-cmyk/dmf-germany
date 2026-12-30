@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { getFeaturedCandidates } from "@/lib/supabase/candidates";
+import { getFeaturedCandidates } from "@/lib/db/candidates";
 import { mergeWithDmfPoolCandidates } from "@/lib/candidates/dmf-pool-data";
 import { CandidatesClient } from "./candidates-client";
 

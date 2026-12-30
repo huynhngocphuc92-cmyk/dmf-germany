@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { checkRateLimit, getClientIp, RATE_LIMITS } from "@/lib/rate-limit";
 import { generateText, textProvider } from "@/lib/ai/text";
-import { getFeaturedCandidates } from "@/lib/supabase/candidates";
+import { getFeaturedCandidates } from "@/lib/db/candidates";
 import { mergeWithDmfPoolCandidates } from "@/lib/candidates/dmf-pool-data";
 import { siteUrl } from "@/lib/site";
 import type { PublicCandidate } from "@/lib/candidates/public-profile";

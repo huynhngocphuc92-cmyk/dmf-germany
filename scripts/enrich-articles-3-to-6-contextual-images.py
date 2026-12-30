@@ -24,8 +24,7 @@ import re
 import urllib.request
 from pathlib import Path
 
-SUPABASE_URL = "https://iihprcuhmilmymlbktpy.supabase.co"
-SERVICE_ROLE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImlpaHByY3VobWlsbXltbGJrdHB5Iiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc2NzYwNTk4MiwiZXhwIjoyMDgzMTgxOTgyfQ.JbraSUKjSW4iN1FV-bvBfL1CO943dk29ThQcD3ya0vQ"
+import dmf_d1
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 PUB_DIR = ROOT_DIR / "public"
@@ -1037,42 +1036,11 @@ def select_and_inject_figures(
 
 
 def fetch_published_posts() -> list[dict]:
-    url = f"{SUPABASE_URL}/rest/v1/posts?select=id,slug,title,content,status&status=eq.published&order=published_at.asc"
-    req = urllib.request.Request(
-        url,
-        headers={
-            "apikey": SERVICE_ROLE_KEY,
-            "Authorization": f"Bearer {SERVICE_ROLE_KEY}",
-        },
-    )
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    return dmf_d1.posts(published=True, ascending=True)
 
 
 def update_post_content(post_id: str, new_content: str) -> None:
-    import time
-    url = f"{SUPABASE_URL}/rest/v1/posts?id=eq.{post_id}"
-    payload = json.dumps({"content": new_content}).encode("utf-8")
-    for attempt in range(5):
-        try:
-            req = urllib.request.Request(
-                url,
-                data=payload,
-                method="PATCH",
-                headers={
-                    "apikey": SERVICE_ROLE_KEY,
-                    "Authorization": f"Bearer {SERVICE_ROLE_KEY}",
-                    "Content-Type": "application/json",
-                    "Prefer": "return=minimal",
-                },
-            )
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                _ = resp.read()
-            return
-        except Exception as exc:
-            if attempt == 4:
-                raise
-            time.sleep(1.5 * (attempt + 1))
+    dmf_d1.update_content(post_id, new_content)
 
 
 def main() -> None:
@@ -1086,7 +1054,7 @@ def main() -> None:
         raise FileNotFoundError(f"Missing {len(missing)} images on disk: {missing[:5]}")
 
     posts = fetch_published_posts()
-    print(f"Fetched {len(posts)} published posts from Supabase.")
+    print(f"Fetched {len(posts)} published posts from Cloudflare D1.")
 
     usage_counter: dict[str, int] = {k: 0 for k in ALL_KEYS}
     tier_counts = {3: 0, 4: 0, 5: 0, 6: 0}

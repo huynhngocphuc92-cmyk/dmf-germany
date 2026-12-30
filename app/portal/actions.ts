@@ -2,20 +2,25 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { createClient } from "@/utils/supabase/server";
 import { isAdminUser } from "@/lib/auth/admin-policy";
+import { signInWithPassword, signUpWithPassword } from "@/lib/auth/service";
+import { destroyCurrentSession, getSessionUser } from "@/lib/auth/session";
 import { workersAIEnabled } from "@/lib/cloudflare/services";
+import {
+  createStudentMotivationLetter,
+  deleteStudentMotivationLetter,
+  ensureStudentProfile,
+  getStudentProfileByUserId,
+  listStudentDocumentsByProfile,
+  listStudentLettersByProfile,
+  redeemStudentInviteCode as redeemStudentInviteCodeDb,
+  updateStudentMotivationLetter,
+  updateStudentProfileRecord,
+  upsertStudentDocument,
+} from "@/lib/db/student-portal";
 import { mailSender, teamRecipient, telegramConfig } from "@/lib/email/routing";
 import { getMailTransporter } from "@/lib/email/transporter";
 import { isNotificationDeliveryEnabled } from "@/lib/env/runtime";
-import { escapeHtml } from "@/lib/sanitize";
-import { checkRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
-import { SITE_URL } from "@/lib/site";
-import {
-  legalSignatureSchema,
-  studentMotivationLetterSchema,
-  studentProfileUpdateSchema,
-} from "@/lib/portal/schemas";
 import {
   evaluateStudentInterviewAnswer,
   generateDin5008MotivationLetter,
@@ -24,15 +29,22 @@ import {
   translateAndStandardizeCVEntries,
 } from "@/lib/portal/ai-service";
 import {
+  legalSignatureSchema,
+  studentMotivationLetterSchema,
+  studentProfileUpdateSchema,
+} from "@/lib/portal/schemas";
+import {
   createSignedReadUrl,
-  ensurePrivateStudentBucket,
-  getOptionalServiceStorageClient,
+  createSignedUploadUrl,
+  getPrivateObjectBytes,
+  headPrivateObject,
   hydrateDocumentsWithSignedUrls,
   hydrateProfileVideoSignedUrl,
+  isValidPortalStoragePath,
   normalizeStoredVideoReference,
+  putPrivateObject,
   sanitizeStorageFileName,
   STORAGE_URI_PREFIX,
-  STUDENT_DOCS_BUCKET,
 } from "@/lib/portal/storage";
 import {
   DOCUMENT_CHECKLIST_CONFIG,
@@ -44,6 +56,9 @@ import {
   type StudentMotivationLetter,
   type StudentProfile,
 } from "@/lib/portal/types";
+import { checkRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
+import { escapeHtml } from "@/lib/sanitize";
+import { SITE_URL } from "@/lib/site";
 
 const ALLOWED_DOC_MIME_TYPES = [
   "application/pdf",
@@ -97,11 +112,7 @@ function buildDefaultProfile(user: {
     education_history: [],
     work_experience: [],
     language_skills: [
-      {
-        languageDe: "Vietnamesisch",
-        languageVn: "Tiếng Việt",
-        level: "Muttersprache",
-      },
+      { languageDe: "Vietnamesisch", languageVn: "Tiếng Việt", level: "Muttersprache" },
     ],
     special_skills: {
       drivingLicenseDe: "",
@@ -142,9 +153,10 @@ function normalizeProfileRow(
     work_experience: Array.isArray(existingProfile.work_experience)
       ? existingProfile.work_experience
       : [],
-    language_skills: Array.isArray(existingProfile.language_skills)
-      ? existingProfile.language_skills
-      : fallbackProfile.language_skills,
+    language_skills:
+      Array.isArray(existingProfile.language_skills) && existingProfile.language_skills.length > 0
+        ? existingProfile.language_skills
+        : fallbackProfile.language_skills,
     special_skills:
       existingProfile.special_skills && typeof existingProfile.special_skills === "object"
         ? { ...fallbackProfile.special_skills, ...existingProfile.special_skills }
@@ -158,7 +170,6 @@ function normalizeProfileRow(
 // ============================================================================
 
 export async function portalLogin(formData: FormData): Promise<{ error?: string }> {
-  const supabase = await createClient();
   const email = String(formData.get("email") || "").trim();
   const password = String(formData.get("password") || "");
 
@@ -166,15 +177,15 @@ export async function portalLogin(formData: FormData): Promise<{ error?: string 
     return { error: "Vui lòng nhập đầy đủ Email và Mật khẩu." };
   }
 
-  const { error } = await supabase.auth.signInWithPassword({ email, password });
-  if (error) {
-    if (error.message === "Invalid login credentials") {
-      return { error: "Email hoặc mật khẩu không chính xác." };
-    }
-    if (error.message.includes("Email not confirmed")) {
-      return { error: "Email chưa được xác nhận. Vui lòng kiểm tra hộp thư của bạn." };
-    }
-    return { error: error.message };
+  const { errorCode } = await signInWithPassword(email, password);
+  if (errorCode === "invalid_credentials") {
+    return { error: "Email hoặc mật khẩu không chính xác." };
+  }
+  if (errorCode === "email_not_confirmed") {
+    return { error: "Email chưa được xác nhận. Vui lòng kiểm tra hộp thư của bạn." };
+  }
+  if (errorCode) {
+    return { error: "Hệ thống đăng nhập tạm thời bận. Vui lòng thử lại sau." };
   }
 
   revalidatePath("/portal", "layout");
@@ -184,7 +195,6 @@ export async function portalLogin(formData: FormData): Promise<{ error?: string 
 export async function portalRegister(
   formData: FormData
 ): Promise<{ error?: string; requiresConfirmation?: boolean }> {
-  const supabase = await createClient();
   const fullName = String(formData.get("full_name") || "").trim();
   const email = String(formData.get("email") || "").trim();
   const phone = String(formData.get("phone") || "").trim();
@@ -205,45 +215,49 @@ export async function portalRegister(
     return { error: "Mật khẩu phải có ít nhất 8 ký tự." };
   }
 
-  const { data, error } = await supabase.auth.signUp({
+  const res = await signUpWithPassword({
     email,
     password,
-    options: {
-      emailRedirectTo: `${SITE_URL}/auth/callback?next=/portal`,
-      data: {
-        full_name: fullName,
-        phone,
-        program_track: programTrack,
-        pending_invite_code: inviteCode || undefined,
-      },
+    accountType: "student",
+    nextPath: "/portal",
+    userMetadata: {
+      full_name: fullName,
+      phone,
+      program_track: programTrack,
+      pending_invite_code: inviteCode || undefined,
     },
   });
 
-  if (error) {
-    return { error: error.message };
+  if (res.error) {
+    return {
+      error:
+        res.error === "email_already_registered"
+          ? "Địa chỉ Email này đã được đăng ký."
+          : "Không thể tạo tài khoản lúc này. Vui lòng thử lại.",
+    };
   }
 
-  if (data.session && data.user) {
-    const defaultProfile = buildDefaultProfile(data.user);
-    await supabase.from("student_profiles").upsert(
-      {
-        user_id: data.user.id,
-        full_name: fullName,
-        email,
-        phone,
-        program_track: programTrack,
-        german_level: "A1",
-        education_history: defaultProfile.education_history,
-        language_skills: defaultProfile.language_skills,
-        special_skills: defaultProfile.special_skills,
+  if (!res.requiresConfirmation && res.user) {
+    const profile = await ensureStudentProfile({
+      userId: res.user.id,
+      fullName,
+      email,
+      phone,
+      programTrack,
+    });
+    const fallback = buildDefaultProfile(res.user);
+    await updateStudentProfileRecord({
+      profileId: profile.id,
+      ownerUserId: res.user.id,
+      isAdmin: false,
+      patch: {
+        language_skills: fallback.language_skills,
+        special_skills: fallback.special_skills,
       },
-      { onConflict: "user_id" }
-    );
-
+    });
     if (inviteCode) {
-      await supabase.rpc("dmf_redeem_student_code", { p_code: inviteCode });
+      await redeemStudentInviteCodeDb(res.user.id, inviteCode, false);
     }
-
     revalidatePath("/portal", "layout");
     redirect("/portal");
   }
@@ -252,8 +266,7 @@ export async function portalRegister(
 }
 
 export async function portalSignOut(): Promise<void> {
-  const supabase = await createClient();
-  await supabase.auth.signOut();
+  await destroyCurrentSession();
   revalidatePath("/portal", "layout");
   redirect("/portal/login");
 }
@@ -269,11 +282,7 @@ export async function getOrCreateStudentPortalBundle(): Promise<{
   isAdmin: boolean;
   dbError?: string | null;
 }> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
+  const user = await getSessionUser();
   if (!user || user.is_anonymous) {
     redirect("/portal/login");
   }
@@ -282,96 +291,55 @@ export async function getOrCreateStudentPortalBundle(): Promise<{
   const fallbackProfile = buildDefaultProfile(user);
 
   try {
-    const { data: existingProfile, error: existingErr } = await supabase
-      .from("student_profiles")
-      .select("*")
-      .eq("user_id", user.id)
-      .maybeSingle();
+    let existing = await getStudentProfileByUserId(user.id);
+    if (!existing) {
+      const created = await ensureStudentProfile({
+        userId: user.id,
+        fullName: fallbackProfile.full_name,
+        email: fallbackProfile.email,
+        phone: fallbackProfile.phone,
+        programTrack: fallbackProfile.program_track,
+      });
+      existing =
+        (await updateStudentProfileRecord({
+          profileId: created.id,
+          ownerUserId: user.id,
+          isAdmin: false,
+          patch: {
+            language_skills: fallbackProfile.language_skills,
+            special_skills: fallbackProfile.special_skills,
+          },
+        })) || created;
 
-    if (existingErr) {
-      throw existingErr;
-    }
-
-    let profile: StudentProfile;
-
-    if (!existingProfile) {
-      const { data: inserted, error: insertErr } = await supabase
-        .from("student_profiles")
-        .insert({
-          user_id: user.id,
-          full_name: fallbackProfile.full_name,
-          email: fallbackProfile.email,
-          phone: fallbackProfile.phone,
-          program_track: fallbackProfile.program_track,
-          german_level: fallbackProfile.german_level,
-          target_profession: fallbackProfile.target_profession,
-          education_history: fallbackProfile.education_history,
-          language_skills: fallbackProfile.language_skills,
-          special_skills: fallbackProfile.special_skills,
-        })
-        .select("*")
-        .single();
-
-      if (insertErr || !inserted) {
-        throw insertErr || new Error("Unable to initialize student profile");
-      }
-
-      profile = normalizeProfileRow(inserted as StudentProfile, fallbackProfile);
-
-      // Redeem pending invite code from signUp metadata if present, then re-read persisted DB row
       const pendingCode =
         typeof user.user_metadata?.pending_invite_code === "string"
           ? user.user_metadata.pending_invite_code.trim()
           : "";
       if (pendingCode) {
-        const { data: redeemResult } = await supabase.rpc("dmf_redeem_student_code", {
-          p_code: pendingCode,
-        });
-        if (redeemResult?.success) {
-          const { data: refreshed } = await supabase
-            .from("student_profiles")
-            .select("*")
-            .eq("user_id", user.id)
-            .maybeSingle();
-          if (refreshed) {
-            profile = normalizeProfileRow(refreshed as StudentProfile, fallbackProfile);
-          }
+        const redeemed = await redeemStudentInviteCodeDb(user.id, pendingCode, false);
+        if (redeemed.success) {
+          existing = (await getStudentProfileByUserId(user.id)) || existing;
         }
       }
-    } else {
-      profile = normalizeProfileRow(existingProfile as StudentProfile, fallbackProfile);
     }
 
-    if (isAdmin) {
-      profile.ai_enabled = true;
-    }
+    const profile = normalizeProfileRow(existing, fallbackProfile);
+    if (isAdmin) profile.ai_enabled = true;
 
-    const [docsRes, lettersRes] = await Promise.all([
-      supabase
-        .from("student_documents")
-        .select("*")
-        .eq("student_profile_id", profile.id)
-        .order("created_at", { ascending: false }),
-      supabase
-        .from("student_motivation_letters")
-        .select("*")
-        .eq("student_profile_id", profile.id)
-        .order("created_at", { ascending: false }),
+    const [rawDocs, letters] = await Promise.all([
+      listStudentDocumentsByProfile(profile.id),
+      listStudentLettersByProfile(profile.id),
     ]);
 
-    const storageClient = getOptionalServiceStorageClient() || supabase;
     const [hydratedProfile, hydratedDocs] = await Promise.all([
-      hydrateProfileVideoSignedUrl(storageClient, profile),
-      hydrateDocumentsWithSignedUrls(
-        storageClient,
-        ((docsRes.data as StudentDocument[]) || []).map((doc) => ({ ...doc }))
-      ),
+      hydrateProfileVideoSignedUrl(profile),
+      hydrateDocumentsWithSignedUrls(rawDocs),
     ]);
 
     return {
       profile: hydratedProfile,
       documents: hydratedDocs,
-      letters: (lettersRes.data as StudentMotivationLetter[]) || [],
+      letters,
       isAdmin,
       dbError: null,
     };
@@ -389,7 +357,7 @@ export async function getOrCreateStudentPortalBundle(): Promise<{
 }
 
 // ============================================================================
-// 3. INVITE CODE REDEMPTION (MỞ KHOÁ AI)
+// 3. INVITE CODE REDEMPTION
 // ============================================================================
 
 export async function redeemStudentInviteCode(code: string): Promise<{
@@ -398,48 +366,29 @@ export async function redeemStudentInviteCode(code: string): Promise<{
   profile?: StudentProfile;
 }> {
   try {
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    const user = await getSessionUser();
     if (!user || user.is_anonymous) {
       return { success: false, error: "Vui lòng đăng nhập lại." };
     }
 
-    const cleanCode = code.trim();
-    const { data, error } = await supabase.rpc("dmf_redeem_student_code", {
-      p_code: cleanCode,
-    });
-
-    if (error) {
-      return { success: false, error: "Không thể kích hoạt mã lúc này. Vui lòng thử lại." };
-    }
-
-    if (!data?.success) {
+    const result = await redeemStudentInviteCodeDb(user.id, code.trim(), user.is_anonymous);
+    if (!result.success) {
       return {
         success: false,
-        error: data?.error || "Mã học viên không hợp lệ hoặc đã hết lượt.",
+        error: result.error || "Mã học viên không hợp lệ hoặc đã hết lượt.",
       };
     }
 
-    // Re-read student_profiles to confirm ai_enabled persisted in Postgres
-    const { data: persistedProfile, error: readErr } = await supabase
-      .from("student_profiles")
-      .select("*")
-      .eq("user_id", user.id)
-      .single();
-
-    if (readErr || !persistedProfile?.ai_enabled) {
+    const persisted = await getStudentProfileByUserId(user.id);
+    if (!persisted?.ai_enabled) {
       return {
         success: false,
         error: "Mã hợp lệ nhưng chưa thể bật quyền AI trên hồ sơ. Vui lòng liên hệ Admin DMF.",
       };
     }
 
-    const storageClient = getOptionalServiceStorageClient() || supabase;
     const hydrated = await hydrateProfileVideoSignedUrl(
-      storageClient,
-      normalizeProfileRow(persistedProfile as StudentProfile, buildDefaultProfile(user))
+      normalizeProfileRow(persisted, buildDefaultProfile(user))
     );
 
     revalidatePath("/portal");
@@ -459,10 +408,7 @@ export async function saveStudentProfile(
   submitForReview = false
 ): Promise<{ success: boolean; error: string | null; profile?: StudentProfile }> {
   try {
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    const user = await getSessionUser();
     if (!user || user.is_anonymous) {
       return { success: false, error: "Phiên đăng nhập đã hết hạn." };
     }
@@ -475,52 +421,52 @@ export async function saveStudentProfile(
       };
     }
 
+    const existing = await ensureStudentProfile({
+      userId: user.id,
+      email: user.email,
+    });
     const d = parsed.data;
     const normalizedVideo = normalizeStoredVideoReference(d.video_url, user.id);
 
-    const payload = {
-      program_track: d.program_track,
-      full_name: d.full_name,
-      given_name: d.given_name,
-      family_name: d.family_name,
-      phone: d.phone,
-      date_of_birth: d.date_of_birth || null,
-      place_of_birth: d.place_of_birth,
-      nationality: d.nationality,
-      marital_status: d.marital_status,
-      passport_number: d.passport_number,
-      passport_expiry: d.passport_expiry || null,
-      address_street: d.address_street,
-      address_city: d.address_city,
-      address_country: d.address_country,
-      avatar_url: d.avatar_url || null,
-      target_profession: d.target_profession,
-      experience_years: d.experience_years,
-      german_level: d.german_level,
-      education_history: d.education_history,
-      work_experience: d.work_experience,
-      language_skills: d.language_skills,
-      special_skills: d.special_skills,
-      video_url: normalizedVideo,
-      interview_script_de: d.interview_script_de,
-      ...(submitForReview ? { sync_status: "submitted" as const } : {}),
-    };
+    const updated = await updateStudentProfileRecord({
+      profileId: existing.id,
+      ownerUserId: user.id,
+      isAdmin: isAdminUser(user),
+      patch: {
+        program_track: d.program_track,
+        full_name: d.full_name,
+        given_name: d.given_name,
+        family_name: d.family_name,
+        phone: d.phone,
+        date_of_birth: d.date_of_birth || null,
+        place_of_birth: d.place_of_birth,
+        nationality: d.nationality,
+        marital_status: d.marital_status,
+        passport_number: d.passport_number,
+        passport_expiry: d.passport_expiry || null,
+        address_street: d.address_street,
+        address_city: d.address_city,
+        address_country: d.address_country,
+        avatar_url: d.avatar_url || null,
+        target_profession: d.target_profession,
+        experience_years: d.experience_years,
+        german_level: d.german_level,
+        education_history: d.education_history,
+        work_experience: d.work_experience,
+        language_skills: d.language_skills,
+        special_skills: d.special_skills,
+        video_url: normalizedVideo,
+        interview_script_de: d.interview_script_de,
+        ...(submitForReview ? { sync_status: "submitted" } : {}),
+      },
+    });
 
-    const { data, error } = await supabase
-      .from("student_profiles")
-      .update(payload)
-      .eq("user_id", user.id)
-      .select("*")
-      .single();
-
-    if (error || !data) {
+    if (!updated) {
       return { success: false, error: "Không thể lưu hồ sơ. Vui lòng thử lại." };
     }
 
-    const storageClient = getOptionalServiceStorageClient() || supabase;
     const hydrated = await hydrateProfileVideoSignedUrl(
-      storageClient,
-      normalizeProfileRow(data as StudentProfile, buildDefaultProfile(user))
+      normalizeProfileRow(updated, buildDefaultProfile(user))
     );
 
     if (submitForReview) {
@@ -536,14 +482,11 @@ export async function saveStudentProfile(
 }
 
 async function notifyAdminStudentDossierSubmitted(profile: StudentProfile): Promise<void> {
-  if (!isNotificationDeliveryEnabled()) {
-    return;
-  }
+  if (!isNotificationDeliveryEnabled()) return;
 
   const title = `Hồ sơ Học viên mới chờ duyệt: ${profile.full_name || profile.email}`;
   const adminUrl = `${SITE_URL}/admin/candidates`;
 
-  // 1. Optional Telegram alert
   const telegram = telegramConfig();
   if (telegram) {
     await fetch(`https://api.telegram.org/bot${telegram.token}/sendMessage`, {
@@ -557,7 +500,6 @@ async function notifyAdminStudentDossierSubmitted(profile: StudentProfile): Prom
     }).catch(() => null);
   }
 
-  // 2. Email alert to Admin
   const transporter = getMailTransporter();
   const from = mailSender();
   const recipient = teamRecipient();
@@ -594,9 +536,7 @@ export async function runAiCvStandardization(): Promise<{
 }> {
   try {
     const { profile, isAdmin, dbError } = await getOrCreateStudentPortalBundle();
-    if (dbError) {
-      return { success: false, error: dbError };
-    }
+    if (dbError) return { success: false, error: dbError };
     if (!profile.ai_enabled && !isAdmin) {
       return {
         success: false,
@@ -620,24 +560,20 @@ export async function runAiCvStandardization(): Promise<{
       work: profile.work_experience,
     });
 
-    const supabase = await createClient();
-    const { data, error } = await supabase
-      .from("student_profiles")
-      .update({
+    const updated = await updateStudentProfileRecord({
+      profileId: profile.id,
+      ownerUserId: profile.user_id,
+      isAdmin,
+      patch: {
         education_history: standardized.education,
         work_experience: standardized.work,
-      })
-      .eq("id", profile.id)
-      .select("*")
-      .single();
-
-    if (error || !data) {
+      },
+    });
+    if (!updated) {
       return { success: false, error: "Không thể lưu dữ liệu CV đã chuẩn hoá." };
     }
 
-    const storageClient = getOptionalServiceStorageClient() || supabase;
-    const hydrated = await hydrateProfileVideoSignedUrl(storageClient, data as StudentProfile);
-
+    const hydrated = await hydrateProfileVideoSignedUrl(updated);
     revalidatePath("/portal");
     return { success: true, error: null, profile: hydrated };
   } catch {
@@ -652,9 +588,7 @@ export async function generateAndSaveMotivationLetter(input: unknown): Promise<{
 }> {
   try {
     const { profile, isAdmin, dbError } = await getOrCreateStudentPortalBundle();
-    if (dbError) {
-      return { success: false, error: dbError };
-    }
+    if (dbError) return { success: false, error: dbError };
     if (!profile.ai_enabled && !isAdmin) {
       return {
         success: false,
@@ -689,14 +623,6 @@ export async function generateAndSaveMotivationLetter(input: unknown): Promise<{
       answers: d.prompt_answers,
     });
 
-    const supabase = await createClient();
-    if (d.is_primary) {
-      await supabase
-        .from("student_motivation_letters")
-        .update({ is_primary: false })
-        .eq("student_profile_id", profile.id);
-    }
-
     const rowPayload = {
       student_profile_id: profile.id,
       user_id: profile.user_id,
@@ -712,32 +638,17 @@ export async function generateAndSaveMotivationLetter(input: unknown): Promise<{
       salutation_de: generated.salutation_de,
       body_de: generated.body_de,
       closing_de: generated.closing_de,
-      updated_at: new Date().toISOString(),
     };
 
-    let saved;
-    if (d.id) {
-      const { data, error } = await supabase
-        .from("student_motivation_letters")
-        .update(rowPayload)
-        .eq("id", d.id)
-        .eq("student_profile_id", profile.id)
-        .select("*")
-        .single();
-      if (error) return { success: false, error: "Không thể cập nhật Motivationsschreiben." };
-      saved = data;
-    } else {
-      const { data, error } = await supabase
-        .from("student_motivation_letters")
-        .insert(rowPayload)
-        .select("*")
-        .single();
-      if (error) return { success: false, error: "Không thể lưu Motivationsschreiben mới." };
-      saved = data;
+    const saved = d.id
+      ? await updateStudentMotivationLetter(d.id, profile.user_id, isAdmin, rowPayload)
+      : await createStudentMotivationLetter(rowPayload);
+    if (!saved) {
+      return { success: false, error: "Không thể lưu Motivationsschreiben." };
     }
 
     revalidatePath("/portal");
-    return { success: true, error: null, letter: saved as StudentMotivationLetter };
+    return { success: true, error: null, letter: saved };
   } catch {
     return { success: false, error: "Đã xảy ra lỗi khi tạo Motivationsschreiben." };
   }
@@ -749,10 +660,8 @@ export async function saveMotivationLetterManual(input: unknown): Promise<{
   letter?: StudentMotivationLetter;
 }> {
   try {
-    const { profile, dbError } = await getOrCreateStudentPortalBundle();
-    if (dbError) {
-      return { success: false, error: dbError };
-    }
+    const { profile, isAdmin, dbError } = await getOrCreateStudentPortalBundle();
+    if (dbError) return { success: false, error: dbError };
     const parsed = studentMotivationLetterSchema.safeParse(input);
     if (!parsed.success) {
       return {
@@ -762,14 +671,6 @@ export async function saveMotivationLetterManual(input: unknown): Promise<{
     }
 
     const d = parsed.data;
-    const supabase = await createClient();
-    if (d.is_primary) {
-      await supabase
-        .from("student_motivation_letters")
-        .update({ is_primary: false })
-        .eq("student_profile_id", profile.id);
-    }
-
     const rowPayload = {
       student_profile_id: profile.id,
       user_id: profile.user_id,
@@ -785,30 +686,17 @@ export async function saveMotivationLetterManual(input: unknown): Promise<{
       salutation_de: d.salutation_de,
       body_de: d.body_de,
       closing_de: d.closing_de,
-      updated_at: new Date().toISOString(),
     };
 
-    if (d.id) {
-      const { data, error } = await supabase
-        .from("student_motivation_letters")
-        .update(rowPayload)
-        .eq("id", d.id)
-        .eq("student_profile_id", profile.id)
-        .select("*")
-        .single();
-      if (error) return { success: false, error: "Không thể lưu bản chỉnh sửa." };
-      revalidatePath("/portal");
-      return { success: true, error: null, letter: data as StudentMotivationLetter };
+    const saved = d.id
+      ? await updateStudentMotivationLetter(d.id, profile.user_id, isAdmin, rowPayload)
+      : await createStudentMotivationLetter(rowPayload);
+    if (!saved) {
+      return { success: false, error: "Không thể lưu bản chỉnh sửa." };
     }
 
-    const { data, error } = await supabase
-      .from("student_motivation_letters")
-      .insert(rowPayload)
-      .select("*")
-      .single();
-    if (error) return { success: false, error: "Không thể tạo phiên bản thư mới." };
     revalidatePath("/portal");
-    return { success: true, error: null, letter: data as StudentMotivationLetter };
+    return { success: true, error: null, letter: saved };
   } catch {
     return { success: false, error: "Đã xảy ra lỗi khi lưu Motivationsschreiben." };
   }
@@ -818,17 +706,10 @@ export async function deleteMotivationLetter(
   id: string
 ): Promise<{ success: boolean; error: string | null }> {
   try {
-    const { profile, dbError } = await getOrCreateStudentPortalBundle();
-    if (dbError) {
-      return { success: false, error: dbError };
-    }
-    const supabase = await createClient();
-    const { error } = await supabase
-      .from("student_motivation_letters")
-      .delete()
-      .eq("id", id)
-      .eq("student_profile_id", profile.id);
-    if (error) return { success: false, error: "Không thể xoá phiên bản thư này." };
+    const { profile, isAdmin, dbError } = await getOrCreateStudentPortalBundle();
+    if (dbError) return { success: false, error: dbError };
+    const ok = await deleteStudentMotivationLetter(id, profile.user_id, isAdmin);
+    if (!ok) return { success: false, error: "Không thể xoá phiên bản thư này." };
     revalidatePath("/portal");
     return { success: true, error: null };
   } catch {
@@ -843,9 +724,7 @@ export async function generateAiInterviewKitAction(): Promise<{
 }> {
   try {
     const { profile, isAdmin, dbError } = await getOrCreateStudentPortalBundle();
-    if (dbError) {
-      return { success: false, error: dbError };
-    }
+    if (dbError) return { success: false, error: dbError };
     if (!profile.ai_enabled && !isAdmin) {
       return {
         success: false,
@@ -863,24 +742,20 @@ export async function generateAiInterviewKitAction(): Promise<{
     }
 
     const kit = await generateInterviewPrepKit(profile);
-    const supabase = await createClient();
-    const { data, error } = await supabase
-      .from("student_profiles")
-      .update({
+    const updated = await updateStudentProfileRecord({
+      profileId: profile.id,
+      ownerUserId: profile.user_id,
+      isAdmin,
+      patch: {
         interview_script_de: kit.scriptDe,
         interview_qa: kit.qaList,
-      })
-      .eq("id", profile.id)
-      .select("*")
-      .single();
-
-    if (error || !data) {
+      },
+    });
+    if (!updated) {
       return { success: false, error: "Không thể lưu kịch bản phỏng vấn." };
     }
 
-    const storageClient = getOptionalServiceStorageClient() || supabase;
-    const hydrated = await hydrateProfileVideoSignedUrl(storageClient, data as StudentProfile);
-
+    const hydrated = await hydrateProfileVideoSignedUrl(updated);
     revalidatePath("/portal");
     return { success: true, error: null, profile: hydrated };
   } catch {
@@ -889,7 +764,7 @@ export async function generateAiInterviewKitAction(): Promise<{
 }
 
 // ============================================================================
-// 6. PRIVATE SIGNED UPLOADS (BYPASS 5MB ACTION LIMIT) & DOCUMENT OCR CHECK
+// 6. PRIVATE SIGNED R2 UPLOADS & DOCUMENT OCR CHECK
 // ============================================================================
 
 export async function createStudentSignedUploadAction(input: {
@@ -907,10 +782,7 @@ export async function createStudentSignedUploadAction(input: {
   token?: string;
 }> {
   try {
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    const user = await getSessionUser();
     if (!user || user.is_anonymous) {
       return { success: false, error: "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại." };
     }
@@ -920,18 +792,18 @@ export async function createStudentSignedUploadAction(input: {
     }
 
     let storagePath: string;
+    let normalizedMime: string;
+    let maxBytes: number;
 
     if (input.kind === "document") {
       if (!input.docType || !VALID_DOC_TYPES.has(input.docType)) {
         return { success: false, error: "Loại giấy tờ không hợp lệ." };
       }
+      normalizedMime = input.mimeType.split(";")[0]?.trim() || "";
       if (
-        !ALLOWED_DOC_MIME_TYPES.includes(input.mimeType as (typeof ALLOWED_DOC_MIME_TYPES)[number])
+        !ALLOWED_DOC_MIME_TYPES.includes(normalizedMime as (typeof ALLOWED_DOC_MIME_TYPES)[number])
       ) {
-        return {
-          success: false,
-          error: "Chỉ chấp nhận định dạng PDF, JPG, PNG hoặc WebP.",
-        };
+        return { success: false, error: "Chỉ chấp nhận định dạng PDF, JPG, PNG hoặc WebP." };
       }
       if (input.fileSize > MAX_DOC_BYTES) {
         return { success: false, error: "Dung lượng tài liệu tối đa là 10MB." };
@@ -940,17 +812,15 @@ export async function createStudentSignedUploadAction(input: {
         input.variant === "certified_translation" ? "certified_translation" : "original";
       const safeName = sanitizeStorageFileName(input.fileName, "pdf");
       storagePath = `portal/${user.id}/${input.docType}-${variant}-${Date.now()}-${safeName}`;
+      maxBytes = MAX_DOC_BYTES;
     } else {
-      const normalizedMime = input.mimeType.split(";")[0]?.trim() || "video/webm";
+      normalizedMime = input.mimeType.split(";")[0]?.trim() || "video/webm";
       if (
         !ALLOWED_VIDEO_MIME_TYPES.includes(
           normalizedMime as (typeof ALLOWED_VIDEO_MIME_TYPES)[number]
         )
       ) {
-        return {
-          success: false,
-          error: "Chỉ hỗ trợ định dạng video WebM hoặc MP4.",
-        };
+        return { success: false, error: "Chỉ hỗ trợ định dạng video WebM hoặc MP4." };
       }
       if (input.fileSize > MAX_VIDEO_BYTES) {
         return {
@@ -960,29 +830,21 @@ export async function createStudentSignedUploadAction(input: {
       }
       const ext = normalizedMime.includes("mp4") ? "mp4" : "webm";
       storagePath = `portal/${user.id}/selbstvorstellung-${Date.now()}.${ext}`;
+      maxBytes = MAX_VIDEO_BYTES;
     }
 
-    const serviceClient = getOptionalServiceStorageClient();
-    await ensurePrivateStudentBucket(serviceClient);
-    const storageClient = serviceClient || supabase;
-
-    const { data, error } = await storageClient.storage
-      .from(STUDENT_DOCS_BUCKET)
-      .createSignedUploadUrl(storagePath, { upsert: true });
-
-    if (error || !data?.signedUrl) {
-      return {
-        success: false,
-        error: "Không thể khởi tạo đường dẫn tải tệp bảo mật lên Storage. Vui lòng thử lại.",
-      };
-    }
+    const signedUrl = await createSignedUploadUrl({
+      userId: user.id,
+      storagePath,
+      mimeType: normalizedMime,
+      maxBytes,
+    });
 
     return {
       success: true,
       error: null,
       storagePath,
-      signedUrl: data.signedUrl,
-      token: data.token,
+      signedUrl,
     };
   } catch {
     return {
@@ -1006,9 +868,7 @@ export async function finalizeStudentDocumentUploadAction(input: {
 }> {
   try {
     const { profile, isAdmin, dbError } = await getOrCreateStudentPortalBundle();
-    if (dbError) {
-      return { success: false, error: dbError };
-    }
+    if (dbError) return { success: false, error: dbError };
 
     if (!VALID_DOC_TYPES.has(input.docType)) {
       return { success: false, error: "Loại giấy tờ không hợp lệ." };
@@ -1023,22 +883,15 @@ export async function finalizeStudentDocumentUploadAction(input: {
     }
 
     const expectedPrefix = `portal/${profile.user_id}/`;
-    if (!input.storagePath.startsWith(expectedPrefix) || input.storagePath.includes("..")) {
+    if (
+      !isValidPortalStoragePath(input.storagePath) ||
+      !input.storagePath.startsWith(expectedPrefix)
+    ) {
       return { success: false, error: "Đường dẫn lưu trữ tài liệu không hợp lệ." };
     }
 
-    const supabase = await createClient();
-    const serviceClient = getOptionalServiceStorageClient();
-    const storageClient = serviceClient || supabase;
-    const objectFileName = input.storagePath.slice(expectedPrefix.length);
-
-    // Verify object genuinely exists in Storage before persisting DB metadata
-    const { data: listed, error: listErr } = await storageClient.storage
-      .from(STUDENT_DOCS_BUCKET)
-      .list(`portal/${profile.user_id}`, { search: objectFileName, limit: 10 });
-
-    const existsInStorage = !listErr && listed?.some((item) => item.name === objectFileName);
-    if (!existsInStorage) {
+    const exists = await headPrivateObject(input.storagePath);
+    if (!exists) {
       return {
         success: false,
         error: "Tệp chưa được lưu hoàn tất trên Storage. Vui lòng tải lên lại.",
@@ -1050,12 +903,7 @@ export async function finalizeStudentDocumentUploadAction(input: {
       !workersAIEnabled() &&
       Boolean(process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY);
     if ((profile.ai_enabled || isAdmin) && hasGeminiKey && input.fileSize <= 8 * 1024 * 1024) {
-      const { data: downloaded } = await storageClient.storage
-        .from(STUDENT_DOCS_BUCKET)
-        .download(input.storagePath);
-      if (downloaded) {
-        fileBytes = new Uint8Array(await downloaded.arrayBuffer());
-      }
+      fileBytes = (await getPrivateObjectBytes(input.storagePath)) || undefined;
     }
 
     const ocrResult =
@@ -1071,44 +919,27 @@ export async function finalizeStudentDocumentUploadAction(input: {
           })
         : null;
 
-    const { data: savedDoc, error: dbErr } = await supabase
-      .from("student_documents")
-      .upsert(
-        {
-          student_profile_id: profile.id,
-          user_id: profile.user_id,
-          doc_type: input.docType,
-          variant: input.variant,
-          file_name: input.fileName,
-          file_path: input.storagePath,
-          file_url: null,
-          file_size: input.fileSize,
-          mime_type: input.mimeType,
-          ocr_data: ocrResult,
-          ocr_checked_at: ocrResult ? new Date().toISOString() : null,
-          status: "pending",
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "student_profile_id,doc_type,variant" }
-      )
-      .select("*")
-      .single();
+    const savedDoc = await upsertStudentDocument({
+      student_profile_id: profile.id,
+      user_id: profile.user_id,
+      doc_type: input.docType,
+      variant: input.variant,
+      file_name: input.fileName,
+      file_path: input.storagePath,
+      file_size: input.fileSize,
+      mime_type: input.mimeType,
+      ocr_data: ocrResult,
+      ocr_checked_at: ocrResult ? new Date().toISOString() : null,
+    });
 
-    if (dbErr || !savedDoc) {
-      return { success: false, error: "Không thể lưu thông tin tài liệu. Vui lòng thử lại." };
-    }
-
-    const signedReadUrl = await createSignedReadUrl(storageClient, input.storagePath);
+    const signedReadUrl = await createSignedReadUrl(input.storagePath);
 
     revalidatePath("/portal");
     revalidatePath("/admin/candidates");
     return {
       success: true,
       error: null,
-      document: {
-        ...(savedDoc as StudentDocument),
-        file_url: signedReadUrl,
-      },
+      document: { ...savedDoc, file_url: signedReadUrl },
     };
   } catch {
     return { success: false, error: "Đã xảy ra lỗi khi xác nhận tài liệu tải lên." };
@@ -1122,9 +953,7 @@ export async function uploadStudentDocumentAction(formData: FormData): Promise<{
 }> {
   try {
     const { profile, isAdmin, dbError } = await getOrCreateStudentPortalBundle();
-    if (dbError) {
-      return { success: false, error: dbError };
-    }
+    if (dbError) return { success: false, error: dbError };
 
     const file = formData.get("file") as File | null;
     const docType = String(formData.get("doc_type") || "") as DocumentTypeKey;
@@ -1134,34 +963,18 @@ export async function uploadStudentDocumentAction(formData: FormData): Promise<{
     if (!file || !docType || !VALID_DOC_TYPES.has(docType)) {
       return { success: false, error: "Vui lòng chọn file PDF hoặc ảnh chụp rõ nét." };
     }
-
     if (!ALLOWED_DOC_MIME_TYPES.includes(file.type as (typeof ALLOWED_DOC_MIME_TYPES)[number])) {
-      return {
-        success: false,
-        error: "Chỉ chấp nhận định dạng PDF, JPG, PNG hoặc WebP.",
-      };
+      return { success: false, error: "Chỉ chấp nhận định dạng PDF, JPG, PNG hoặc WebP." };
     }
-
     if (file.size <= 0 || file.size > MAX_DOC_BYTES) {
-      return {
-        success: false,
-        error: "Dung lượng file tối đa là 10MB.",
-      };
+      return { success: false, error: "Dung lượng file tối đa là 10MB." };
     }
-
-    const supabase = await createClient();
-    const serviceClient = getOptionalServiceStorageClient();
-    await ensurePrivateStudentBucket(serviceClient);
-    const storageClient = serviceClient || supabase;
 
     const safeName = sanitizeStorageFileName(file.name, "pdf");
     const storagePath = `portal/${profile.user_id}/${docType}-${variant}-${Date.now()}-${safeName}`;
-
-    const { error: uploadErr } = await storageClient.storage
-      .from(STUDENT_DOCS_BUCKET)
-      .upload(storagePath, file, { contentType: file.type, upsert: true });
-
-    if (uploadErr) {
+    const rawBuffer = await file.arrayBuffer();
+    const ok = await putPrivateObject(storagePath, rawBuffer, file.type);
+    if (!ok) {
       return {
         success: false,
         error: "Không thể lưu tệp lên hệ thống Storage bảo mật. Vui lòng thử lại.",
@@ -1170,7 +983,7 @@ export async function uploadStudentDocumentAction(formData: FormData): Promise<{
 
     const fileBytes =
       (profile.ai_enabled || isAdmin) && file.size <= 8 * 1024 * 1024
-        ? new Uint8Array(await file.arrayBuffer())
+        ? new Uint8Array(rawBuffer)
         : undefined;
 
     const ocrResult =
@@ -1186,44 +999,27 @@ export async function uploadStudentDocumentAction(formData: FormData): Promise<{
           })
         : null;
 
-    const { data: savedDoc, error: dbErr } = await supabase
-      .from("student_documents")
-      .upsert(
-        {
-          student_profile_id: profile.id,
-          user_id: profile.user_id,
-          doc_type: docType,
-          variant,
-          file_name: file.name,
-          file_path: storagePath,
-          file_url: null,
-          file_size: file.size,
-          mime_type: file.type,
-          ocr_data: ocrResult,
-          ocr_checked_at: ocrResult ? new Date().toISOString() : null,
-          status: "pending",
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "student_profile_id,doc_type,variant" }
-      )
-      .select("*")
-      .single();
+    const savedDoc = await upsertStudentDocument({
+      student_profile_id: profile.id,
+      user_id: profile.user_id,
+      doc_type: docType,
+      variant,
+      file_name: file.name,
+      file_path: storagePath,
+      file_size: file.size,
+      mime_type: file.type,
+      ocr_data: ocrResult,
+      ocr_checked_at: ocrResult ? new Date().toISOString() : null,
+    });
 
-    if (dbErr || !savedDoc) {
-      return { success: false, error: "Không thể lưu thông tin tài liệu. Vui lòng thử lại." };
-    }
-
-    const signedReadUrl = await createSignedReadUrl(storageClient, storagePath);
+    const signedReadUrl = await createSignedReadUrl(storagePath);
 
     revalidatePath("/portal");
     revalidatePath("/admin/candidates");
     return {
       success: true,
       error: null,
-      document: {
-        ...(savedDoc as StudentDocument),
-        file_url: signedReadUrl,
-      },
+      document: { ...savedDoc, file_url: signedReadUrl },
     };
   } catch {
     return { success: false, error: "Đã xảy ra lỗi khi tải tài liệu lên." };
@@ -1239,10 +1035,8 @@ export async function saveStudentLegalSignatures(input: unknown): Promise<{
   error: string | null;
   profile?: StudentProfile;
 }> {
-  const { profile, dbError } = await getOrCreateStudentPortalBundle();
-  if (dbError) {
-    return { success: false, error: dbError };
-  }
+  const { profile, isAdmin, dbError } = await getOrCreateStudentPortalBundle();
+  if (dbError) return { success: false, error: dbError };
 
   const parsed = legalSignatureSchema.safeParse(input);
   if (!parsed.success) {
@@ -1254,11 +1048,12 @@ export async function saveStudentLegalSignatures(input: unknown): Promise<{
 
   const d = parsed.data;
   const nowIso = new Date().toISOString();
-  const supabase = await createClient();
 
-  const { data, error } = await supabase
-    .from("student_profiles")
-    .update({
+  const updated = await updateStudentProfileRecord({
+    profileId: profile.id,
+    ownerUserId: profile.user_id,
+    isAdmin,
+    patch: {
       signature_data_url: d.signature_data_url,
       signature_place: d.signature_place,
       signature_updated_at: nowIso,
@@ -1269,18 +1064,14 @@ export async function saveStudentLegalSignatures(input: unknown): Promise<{
       vollmacht_accepted: d.vollmacht_accepted,
       vollmacht_signed_at: d.vollmacht_accepted ? profile.vollmacht_signed_at || nowIso : null,
       vollmacht_employer_name: d.vollmacht_employer_name,
-    })
-    .eq("id", profile.id)
-    .select("*")
-    .single();
+    },
+  });
 
-  if (error || !data) {
+  if (!updated) {
     return { success: false, error: "Không thể lưu chữ ký và biên bản đồng ý pháp lý." };
   }
 
-  const storageClient = getOptionalServiceStorageClient() || supabase;
-  const hydrated = await hydrateProfileVideoSignedUrl(storageClient, data as StudentProfile);
-
+  const hydrated = await hydrateProfileVideoSignedUrl(updated);
   revalidatePath("/portal");
   revalidatePath("/admin/candidates");
   return { success: true, error: null, profile: hydrated };
@@ -1301,38 +1092,27 @@ export async function finalizeRecordedIntroVideoAction(input: {
   profile?: StudentProfile;
 }> {
   try {
-    const { profile, dbError } = await getOrCreateStudentPortalBundle();
-    if (dbError) {
-      return { success: false, error: dbError };
-    }
+    const { profile, isAdmin, dbError } = await getOrCreateStudentPortalBundle();
+    if (dbError) return { success: false, error: dbError };
 
     if (
       !Number.isFinite(input.fileSize) ||
       input.fileSize <= 0 ||
       input.fileSize > MAX_VIDEO_BYTES
     ) {
-      return {
-        success: false,
-        error: "Dung lượng video không hợp lệ (tối đa 50MB).",
-      };
+      return { success: false, error: "Dung lượng video không hợp lệ (tối đa 50MB)." };
     }
 
     const expectedPrefix = `portal/${profile.user_id}/`;
-    if (!input.storagePath.startsWith(expectedPrefix) || input.storagePath.includes("..")) {
+    if (
+      !isValidPortalStoragePath(input.storagePath) ||
+      !input.storagePath.startsWith(expectedPrefix)
+    ) {
       return { success: false, error: "Đường dẫn video lưu trữ không hợp lệ." };
     }
 
-    const supabase = await createClient();
-    const serviceClient = getOptionalServiceStorageClient();
-    const storageClient = serviceClient || supabase;
-    const objectFileName = input.storagePath.slice(expectedPrefix.length);
-
-    const { data: listed, error: listErr } = await storageClient.storage
-      .from(STUDENT_DOCS_BUCKET)
-      .list(`portal/${profile.user_id}`, { search: objectFileName, limit: 10 });
-
-    const existsInStorage = !listErr && listed?.some((item) => item.name === objectFileName);
-    if (!existsInStorage) {
+    const exists = await headPrivateObject(input.storagePath);
+    if (!exists) {
       return {
         success: false,
         error: "Video chưa được lưu hoàn tất trên Storage. Vui lòng thử tải lên lại.",
@@ -1340,25 +1120,17 @@ export async function finalizeRecordedIntroVideoAction(input: {
     }
 
     const canonicalVideoUri = `${STORAGE_URI_PREFIX}${input.storagePath}`;
-    const { data: updatedProfile, error: dbErr } = await supabase
-      .from("student_profiles")
-      .update({
-        video_url: canonicalVideoUri,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", profile.id)
-      .select("*")
-      .single();
-
-    if (dbErr || !updatedProfile) {
+    const updated = await updateStudentProfileRecord({
+      profileId: profile.id,
+      ownerUserId: profile.user_id,
+      isAdmin,
+      patch: { video_url: canonicalVideoUri },
+    });
+    if (!updated) {
       return { success: false, error: "Đã tải video nhưng không thể cập nhật vào hồ sơ." };
     }
 
-    const hydrated = await hydrateProfileVideoSignedUrl(
-      storageClient,
-      updatedProfile as StudentProfile
-    );
-
+    const hydrated = await hydrateProfileVideoSignedUrl(updated);
     revalidatePath("/portal");
     revalidatePath("/admin/candidates");
     return {
@@ -1379,16 +1151,13 @@ export async function uploadRecordedIntroVideoAction(formData: FormData): Promis
   profile?: StudentProfile;
 }> {
   try {
-    const { profile, dbError } = await getOrCreateStudentPortalBundle();
-    if (dbError) {
-      return { success: false, error: dbError };
-    }
+    const { profile, isAdmin, dbError } = await getOrCreateStudentPortalBundle();
+    if (dbError) return { success: false, error: dbError };
 
     const file = formData.get("video") as File | null;
     if (!file) {
       return { success: false, error: "Không tìm thấy dữ liệu video vừa quay." };
     }
-
     if (file.size <= 0 || file.size > MAX_VIDEO_BYTES) {
       return {
         success: false,
@@ -1396,22 +1165,14 @@ export async function uploadRecordedIntroVideoAction(formData: FormData): Promis
       };
     }
 
-    const supabase = await createClient();
-    const serviceClient = getOptionalServiceStorageClient();
-    await ensurePrivateStudentBucket(serviceClient);
-    const storageClient = serviceClient || supabase;
-
     const ext = file.type.includes("mp4") ? "mp4" : "webm";
     const storagePath = `portal/${profile.user_id}/selbstvorstellung-${Date.now()}.${ext}`;
-
-    const { error: uploadErr } = await storageClient.storage
-      .from(STUDENT_DOCS_BUCKET)
-      .upload(storagePath, file, {
-        contentType: file.type || "video/webm",
-        upsert: true,
-      });
-
-    if (uploadErr) {
+    const ok = await putPrivateObject(
+      storagePath,
+      await file.arrayBuffer(),
+      file.type || "video/webm"
+    );
+    if (!ok) {
       return {
         success: false,
         error:
@@ -1420,25 +1181,17 @@ export async function uploadRecordedIntroVideoAction(formData: FormData): Promis
     }
 
     const canonicalVideoUri = `${STORAGE_URI_PREFIX}${storagePath}`;
-    const { data: updatedProfile, error: dbErr } = await supabase
-      .from("student_profiles")
-      .update({
-        video_url: canonicalVideoUri,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", profile.id)
-      .select("*")
-      .single();
-
-    if (dbErr || !updatedProfile) {
+    const updated = await updateStudentProfileRecord({
+      profileId: profile.id,
+      ownerUserId: profile.user_id,
+      isAdmin,
+      patch: { video_url: canonicalVideoUri },
+    });
+    if (!updated) {
       return { success: false, error: "Đã tải file nhưng không thể cập nhật link vào hồ sơ." };
     }
 
-    const hydrated = await hydrateProfileVideoSignedUrl(
-      storageClient,
-      updatedProfile as StudentProfile
-    );
-
+    const hydrated = await hydrateProfileVideoSignedUrl(updated);
     revalidatePath("/portal");
     revalidatePath("/admin/candidates");
     return {
@@ -1463,9 +1216,7 @@ export async function evaluateInterviewAnswerAction(input: {
 }> {
   try {
     const { profile, isAdmin, dbError } = await getOrCreateStudentPortalBundle();
-    if (dbError) {
-      return { success: false, error: dbError };
-    }
+    if (dbError) return { success: false, error: dbError };
     if (!profile.ai_enabled && !isAdmin) {
       return {
         success: false,
@@ -1495,39 +1246,23 @@ export async function evaluateInterviewAnswerAction(input: {
     });
 
     const updatedQaList = profile.interview_qa.map((q) =>
-      q.id === input.questionId
-        ? {
-            ...q,
-            studentAnswerDe: cleanAnswer,
-            evaluation,
-          }
-        : q
+      q.id === input.questionId ? { ...q, studentAnswerDe: cleanAnswer, evaluation } : q
     );
 
-    const supabase = await createClient();
-    const { data: updatedProfile, error } = await supabase
-      .from("student_profiles")
-      .update({
-        interview_qa: updatedQaList,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", profile.id)
-      .select("*")
-      .single();
-
-    if (error || !updatedProfile) {
+    const updated = await updateStudentProfileRecord({
+      profileId: profile.id,
+      ownerUserId: profile.user_id,
+      isAdmin,
+      patch: { interview_qa: updatedQaList },
+    });
+    if (!updated) {
       return {
         success: false,
         error: "Đã chấm điểm câu trả lời nhưng không thể lưu kết quả vào hồ sơ.",
       };
     }
 
-    const storageClient = getOptionalServiceStorageClient() || supabase;
-    const hydrated = await hydrateProfileVideoSignedUrl(
-      storageClient,
-      updatedProfile as StudentProfile
-    );
-
+    const hydrated = await hydrateProfileVideoSignedUrl(updated);
     revalidatePath("/portal");
     revalidatePath("/admin/candidates");
     return {

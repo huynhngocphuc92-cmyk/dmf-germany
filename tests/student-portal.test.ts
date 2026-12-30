@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
 import {
   DOCUMENT_CHECKLIST_CONFIG,
   PROGRAM_TRACK_CONFIG,
@@ -285,7 +287,7 @@ describe("Student Portal & German Dossier Standardization", () => {
 
     // Verify canonical private Storage URI normalization & cross-user isolation (F03)
     const signedUrl =
-      "https://fixture.supabase.co/storage/v1/object/sign/student-documents/portal/user-1/selbstvorstellung-123.webm?token=abc";
+      "/api/portal/storage?path=portal/user-1/selbstvorstellung-123.webm&exp=9999999999&sig=abc";
     expect(normalizeStoredVideoReference(signedUrl, "user-1")).toBe(
       "storage://student-documents/portal/user-1/selbstvorstellung-123.webm"
     );

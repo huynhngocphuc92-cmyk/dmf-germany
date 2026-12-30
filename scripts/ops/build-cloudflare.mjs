@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { unstable_readConfig as readConfig } from "wrangler";
 
 // Next inlines public values at build time. Use the same configuration that
-// Wrangler deploys so CI cannot silently point Turnstile or Supabase elsewhere.
+// Wrangler deploys so CI cannot silently point Turnstile or public media elsewhere.
 const { vars } = readConfig({ config: "wrangler.jsonc" });
 const env = { ...process.env, NEXT_TELEMETRY_DISABLED: "1" };
 for (const [key, value] of Object.entries(vars)) {

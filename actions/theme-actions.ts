@@ -1,13 +1,13 @@
 "use server";
-import { uploadAdminImage, deleteAdminImage } from "@/lib/media/admin-images";
 
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { revalidatePath } from "next/cache";
 import { cache } from "react";
-import { createAdminClient as createClient } from "@/lib/auth/admin";
+import { requireAdmin } from "@/lib/auth/admin";
 import { invalidateEdgeCachePaths } from "@/lib/cloudflare/edge-worker";
 import { PRIMARY_CONTACT } from "@/lib/company/contact";
-import { createPublicClient } from "@/utils/supabase/public";
+import { getD1, nowIso, requireD1 } from "@/lib/db/d1";
+import { deleteAdminImage, uploadAdminImage } from "@/lib/media/admin-images";
 import type { SiteConfigItem, SiteConfigGrouped } from "@/types/theme";
 
 type CachedAssetRow = Pick<SiteConfigItem, "key" | "value" | "asset_type">;
@@ -104,75 +104,44 @@ function normalizeSiteAssetValue(key: string, value: string | null | undefined):
   return value;
 }
 
-// ============================================
-// GET SITE CONFIGS
-// ============================================
-
-/**
- * Fetches all site assets from database
- * Note: Uses table 'site_assets' (not 'site_config')
- * IMPORTANT: No cache - always fetch fresh data from database
- * This function is called directly without caching to ensure latest data
- */
 async function fetchSiteConfigs(): Promise<SiteConfigItem[]> {
-  const supabase = createPublicClient();
+  const db = getD1();
+  if (!db) return [];
 
-  // Fetch directly without any caching wrapper
-  // Next.js will not cache this by default in Server Actions
-  const { data, error } = await supabase
-    .from("site_assets")
-    .select("*")
-    .order("section", { ascending: true })
-    .order("label", { ascending: true });
+  const { results } = await db
+    .prepare("SELECT * FROM site_assets ORDER BY section ASC, label ASC")
+    .all<Record<string, unknown>>();
 
-  if (error) {
-    console.error("Error fetching site assets:", error);
-    console.error("Error details:", JSON.stringify(error, null, 2));
-    return [];
-  }
-
-  // Normalize data for backward compatibility
-  // Keep DB section names as-is (branding, home, contact, settings)
-  // UI will map these to display tabs
-
-  return (data || []).map((item: Record<string, unknown>) => {
+  return (results ?? []).map((item: Record<string, unknown>) => {
     const normalizedValue = normalizeSiteAssetValue(
       String(item.key || ""),
       (item.value as string | null) ?? null
     );
     return {
       ...item,
-      // Keep section from DB (branding, home, contact, settings)
       section: (item.section as string) || "settings",
       asset_type: (item.asset_type as string) || (normalizedValue ? "image" : "text"),
       value: normalizedValue,
-      // image_url is deprecated, use value instead
       image_url: normalizedValue,
     };
   }) as SiteConfigItem[];
 }
 
-/**
- * Get all site configs, grouped by section
- * Alias: getSiteAssets (uses site_assets table)
- */
 export async function getSiteConfigs(): Promise<{
   data: SiteConfigGrouped | null;
   error: string | null;
 }> {
   try {
+    await requireAdmin();
     const configs = await fetchSiteConfigs();
-
     if (configs.length === 0) {
-      console.warn("No assets found in site_assets table. Make sure seed data is inserted.");
-      return { data: {}, error: null }; // Return empty object, not null
+      return { data: {}, error: null };
     }
 
-    // Normalize data: use value (image_url is deprecated)
     const normalizedConfigs = configs.map((item) => ({
       ...item,
       value: item.value ?? null,
-      image_url: item.value ?? null, // For backward compatibility in components
+      image_url: item.value ?? null,
     }));
 
     const existingKeys = new Set(normalizedConfigs.map((item) => item.key));
@@ -186,13 +155,9 @@ export async function getSiteConfigs(): Promise<{
       }
     }
 
-    // Group by DB section (branding, home, contact, settings)
-    // Keep original DB section names for filtering
     const grouped = normalizedConfigs.reduce<SiteConfigGrouped>((acc, item) => {
-      const section = item.section || "settings"; // Default to "settings" not "system"
-      if (!acc[section]) {
-        acc[section] = [];
-      }
+      const section = item.section || "settings";
+      if (!acc[section]) acc[section] = [];
       acc[section].push(item);
       return acc;
     }, {});
@@ -207,29 +172,18 @@ export async function getSiteConfigs(): Promise<{
   }
 }
 
-/**
- * Alias for getSiteConfigs - uses site_assets table
- */
 export const getSiteAssets = getSiteConfigs;
 
-/**
- * Get theme config as key-value pairs for injection into layout
- * Returns a flat object: { "primary_color": "#1e3a5f", "logo_url": "...", ... }
- */
 export async function getThemeConfig(): Promise<{
   data: Record<string, string | null> | null;
   error: string | null;
 }> {
   try {
     const configs = await fetchSiteConfigs();
-
-    // Convert to key-value pairs
     const themeConfig = configs.reduce<Record<string, string | null>>((acc, item) => {
-      // Use value (image_url is deprecated)
       acc[item.key] = item.value ?? null;
       return acc;
     }, {});
-
     return { data: themeConfig, error: null };
   } catch (err) {
     console.error("Error in getThemeConfig:", err);
@@ -237,36 +191,20 @@ export async function getThemeConfig(): Promise<{
   }
 }
 
-/**
- * Get a single site config by key
- * IMPORTANT: No cache - always fetch fresh data from database
- * This function is called directly without caching to ensure latest data
- */
 export async function getSiteConfigByKey(key: string): Promise<{
   data: SiteConfigItem | null;
   error: string | null;
 }> {
   try {
-    const supabase = createPublicClient();
-
-    // Fetch directly without any caching wrapper
-    // Next.js will not cache this by default in Server Actions
-    const { data, error } = await supabase.from("site_assets").select("*").eq("key", key).single();
-
-    if (error) {
-      // Not found is not an error, just return null silently
-      // PGRST116: "The result contains 0 rows" (single() with no match)
-      // Also handle empty error objects or missing rows gracefully
-      if (error.code === "PGRST116" || error.message?.includes("0 rows") || !error.code) {
-        return { data: null, error: null };
-      }
-      console.error(`Error fetching config for key ${key}:`, error);
-      return { data: null, error: error.message };
-    }
-
-    const item = data as SiteConfigItem;
+    const db = getD1();
+    if (!db) return { data: null, error: null };
+    const row = await db
+      .prepare("SELECT * FROM site_assets WHERE key = ? LIMIT 1")
+      .bind(key)
+      .first<SiteConfigItem>();
+    if (!row) return { data: null, error: null };
     return {
-      data: { ...item, value: normalizeSiteAssetValue(item.key, item.value) },
+      data: { ...row, value: normalizeSiteAssetValue(row.key, row.value) },
       error: null,
     };
   } catch (err) {
@@ -275,7 +213,6 @@ export async function getSiteConfigByKey(key: string): Promise<{
   }
 }
 
-/** Request-local deduplication plus short-lived Cloudflare edge cache in Worker runtime. */
 const fetchSiteConfigsByKeys = cache(
   async (
     serializedKeys: string
@@ -294,28 +231,27 @@ const fetchSiteConfigsByKeys = cache(
           return { data: parsed, error: null };
         }
       } catch {
-        // Ignore corrupt/unavailable edge cache entries and fall through to Supabase.
+        // Ignore edge cache error and fall through to D1.
       }
     }
 
     try {
-      const supabase = createPublicClient();
-      const { data, error } = await supabase
-        .from("site_assets")
-        .select("key,value,asset_type")
-        .in("key", JSON.parse(serializedKeys) as string[]);
+      const db = getD1();
+      if (!db) return { data: [], error: null };
+      const keys = JSON.parse(serializedKeys) as string[];
+      if (keys.length === 0) return { data: [], error: null };
+      const placeholders = keys.map(() => "?").join(", ");
+      const { results } = await db
+        .prepare(`SELECT key, value, asset_type FROM site_assets WHERE key IN (${placeholders})`)
+        .bind(...keys)
+        .all<CachedAssetRow>();
 
-      if (error) {
-        console.error("Error fetching site assets by keys:", error);
-        return { data: null, error: error.message || "Failed to fetch site assets" };
-      }
-
-      const normalized: CachedAssetRow[] = (data ?? []).map((item) => ({
+      const normalized: CachedAssetRow[] = (results ?? []).map((item: CachedAssetRow) => ({
         ...item,
         value: normalizeSiteAssetValue(item.key, item.value),
       }));
 
-      if (edge && cacheReq && data !== null) {
+      if (edge && cacheReq && results) {
         edge.waitUntil(
           edge.cache
             .put(
@@ -332,10 +268,7 @@ const fetchSiteConfigsByKeys = cache(
         );
       }
 
-      return {
-        data: normalized,
-        error: null,
-      };
+      return { data: normalized, error: null };
     } catch (error) {
       console.error("Error fetching site assets by keys:", error);
       return { data: null, error: "Failed to fetch site assets" };
@@ -343,66 +276,50 @@ const fetchSiteConfigsByKeys = cache(
   }
 );
 
-/** Fetch optional public assets in one query, including when some keys are absent. */
 export async function getSiteConfigsByKeys(keys: string[]) {
   if (keys.length === 0) return { data: [], error: null };
-  // A primitive, canonical key lets React deduplicate equivalent sets per request.
   return fetchSiteConfigsByKeys(JSON.stringify([...new Set(keys)].sort()));
 }
 
-// ============================================
-// UPDATE SITE CONFIG
-// ============================================
-
-/**
- * Update config value for a specific config key
- * Supports: image, color, text, boolean (all use 'value' column)
- * PROTECTED: Requires authentication
- */
 export async function updateSiteConfig(
   key: string,
   newValue: string | null,
   _assetType?: "image" | "color" | "text" | "boolean"
 ): Promise<{ error: string | null }> {
   try {
-    // Verify authentication before any mutation
-    const supabase = await createClient();
-
-    // All asset types use 'value' column in site_assets table
+    await requireAdmin();
+    const db = requireD1();
     const defaultRepAsset = DEFAULT_REPRESENTATIVE_ASSETS.find((item) => item.key === key);
-    const updateData = {
-      value: newValue,
-      updated_at: new Date().toISOString(),
-    };
+    const ts = nowIso();
 
-    const { error } = defaultRepAsset
-      ? await supabase.from("site_assets").upsert(
-          {
-            key: defaultRepAsset.key,
-            asset_type: defaultRepAsset.asset_type,
-            label: defaultRepAsset.label,
-            description: defaultRepAsset.description,
-            section: defaultRepAsset.section,
-            ...updateData,
-          },
-          { onConflict: "key" }
+    if (defaultRepAsset) {
+      await db
+        .prepare(
+          `INSERT INTO site_assets (key, value, asset_type, label, description, section, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
         )
-      : await supabase.from("site_assets").update(updateData).eq("key", key);
-
-    if (error) {
-      console.error(`Error updating asset for key ${key}:`, error);
-      console.error("Update data:", updateData);
-      return { error: error.message };
+        .bind(
+          defaultRepAsset.key,
+          newValue,
+          defaultRepAsset.asset_type,
+          defaultRepAsset.label,
+          defaultRepAsset.description,
+          defaultRepAsset.section,
+          ts
+        )
+        .run();
+    } else {
+      await db
+        .prepare("UPDATE site_assets SET value = ?, updated_at = ? WHERE key = ?")
+        .bind(newValue, ts, key)
+        .run();
     }
 
-    // CRITICAL: Revalidate all pages and layouts to ensure fresh data
-    // This forces Next.js to refetch data on next request
-    revalidatePath("/", "layout"); // Revalidate root layout (affects all pages)
-    revalidatePath("/", "page"); // Revalidate homepage
-    revalidatePath("/admin/theme", "page"); // Revalidate admin theme page
-    revalidatePath("/admin/theme", "layout"); // Revalidate admin layout
-
-    // Also revalidate common paths that might use assets
+    revalidatePath("/", "layout");
+    revalidatePath("/", "page");
+    revalidatePath("/admin/theme", "page");
+    revalidatePath("/admin/theme", "layout");
     revalidatePath("/blog", "layout");
     revalidatePath("/services", "layout");
     await invalidateSiteAssetCaches();
@@ -414,38 +331,23 @@ export async function updateSiteConfig(
   }
 }
 
-// ============================================
-// UPLOAD IMAGE TO STORAGE
-// ============================================
-
-/**
- * Upload an admin image and return its public URL
- * PROTECTED: Requires authentication
- */
 export async function uploadThemeImage(
   formData: FormData
 ): Promise<{ url: string | null; error: string | null }> {
   try {
-    // Verify authentication before any mutation
-    const supabase = await createClient();
+    await requireAdmin();
 
     const file = formData.get("file") as File;
-    if (!file) {
-      return { url: null, error: "No file provided" };
-    }
-
-    // Validate file size (5MB max)
+    if (!file) return { url: null, error: "No file provided" };
     if (file.size > 5 * 1024 * 1024) {
       return { url: null, error: "File too large. Maximum 5MB allowed." };
     }
-
-    // Validate file type
     const allowedTypes = ["image/jpeg", "image/png", "image/webp", "image/gif"];
     if (!allowedTypes.includes(file.type)) {
       return { url: null, error: "Invalid file type. Only JPG, PNG, WebP, GIF allowed." };
     }
 
-    const url = await uploadAdminImage(supabase, "theme", file);
+    const url = await uploadAdminImage("theme", file);
     return { error: null, url };
   } catch (err) {
     console.error("Error in uploadThemeImage:", err);
@@ -453,16 +355,10 @@ export async function uploadThemeImage(
   }
 }
 
-/**
- * Delete old image from storage
- * PROTECTED: Requires authentication
- */
 export async function deleteThemeImage(url: string): Promise<{ error: string | null }> {
   try {
-    // Verify authentication before any mutation
-    const supabase = await createClient();
-
-    const removed = await deleteAdminImage(supabase, "theme", url);
+    await requireAdmin();
+    const removed = await deleteAdminImage("theme", url);
     return { error: removed ? null : "Invalid image URL" };
   } catch (err) {
     console.error("Error in deleteThemeImage:", err);
@@ -470,31 +366,27 @@ export async function deleteThemeImage(url: string): Promise<{ error: string | n
   }
 }
 
-// ============================================
-// CREATE/SEED SITE CONFIG (Admin utility)
-// ============================================
-
-/**
- * Create a new site config entry
- * PROTECTED: Requires authentication
- */
 export async function createSiteConfig(
   config: Omit<SiteConfigItem, "created_at" | "updated_at">
 ): Promise<{ error: string | null }> {
   try {
-    // Verify authentication before any mutation
-    const supabase = await createClient();
-
-    const { error } = await supabase.from("site_assets").insert({
-      ...config,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    });
-
-    if (error) {
-      console.error("Error creating site config:", error);
-      return { error: error.message };
-    }
+    await requireAdmin();
+    const db = requireD1();
+    await db
+      .prepare(
+        `INSERT INTO site_assets (key, value, label, description, asset_type, section, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        config.key,
+        config.value ?? "",
+        config.label ?? null,
+        config.description ?? null,
+        config.asset_type ?? "image",
+        config.section ?? "general",
+        nowIso()
+      )
+      .run();
 
     revalidatePath("/admin/theme");
     await invalidateSiteAssetCaches();

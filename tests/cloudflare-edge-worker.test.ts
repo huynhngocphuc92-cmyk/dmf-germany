@@ -128,10 +128,7 @@ describe("Cloudflare Edge Worker Policy & Handlers", () => {
       )
     ).toBeNull();
     expect(
-      getEdgeCachePolicy(
-        new Request(blogUrl, { headers: { cookie: "sb-access-token=abc" } }),
-        blogUrl
-      )
+      getEdgeCachePolicy(new Request(blogUrl, { headers: { cookie: "dmf_session=abc" } }), blogUrl)
     ).toBeNull();
     expect(getEdgeCachePolicy(new Request(blogUrl, { headers: { rsc: "1" } }), blogUrl)).toBeNull();
     expect(getEdgeCachePolicy(new Request(blogUrl, { method: "POST" }), blogUrl)).toBeNull();

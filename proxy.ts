@@ -6,7 +6,7 @@ import {
   resolveBlogAliasRedirect,
   resolveMarkdownDocument,
 } from "@/lib/geo/markdown-negotiation";
-import { updateSession } from "@/utils/supabase/middleware";
+import { updateSession } from "@/lib/auth/middleware";
 
 export async function proxy(request: NextRequest) {
   const targetPath = resolveBlogAliasRedirect(request.nextUrl.pathname);

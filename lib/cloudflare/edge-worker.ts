@@ -110,7 +110,7 @@ function hasBypassCookie(cookieHeader: string | null): boolean {
   if (!cookieHeader) return false;
   const lower = cookieHeader.toLowerCase();
   return (
-    lower.includes("sb-") ||
+    lower.includes("dmf_session") ||
     lower.includes("__prerender_bypass") ||
     lower.includes("__next_preview_data")
   );

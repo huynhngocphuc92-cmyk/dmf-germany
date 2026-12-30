@@ -6,17 +6,15 @@ import { runWithOpenRouterFallback } from "@/lib/ai/openrouter";
 import { extractTurnstileToken, verifyTurnstileToken } from "@/lib/cloudflare/turnstile";
 
 const intakeMocks = vi.hoisted(() => ({
-  rpc: vi.fn(),
+  receiveIntake: vi.fn(),
   rate: vi.fn(),
   after: vi.fn(),
   dispatch: vi.fn(),
 }));
 
 vi.mock("server-only", () => ({}));
-vi.mock("@/lib/supabase/intake", () => ({
-  createIntakeClient: () => ({
-    rpc: (...args: unknown[]) => ({ abortSignal: () => intakeMocks.rpc(...args) }),
-  }),
+vi.mock("@/lib/db/intake", () => ({
+  receiveIntake: intakeMocks.receiveIntake,
 }));
 vi.mock("@/lib/rate-limit", () => ({
   checkRateLimit: intakeMocks.rate,
@@ -35,7 +33,7 @@ describe("Phase 2: Cloudflare AI Gateway & Turnstile Verification", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     intakeMocks.rate.mockResolvedValue({ success: true, remaining: 4, resetIn: 60 });
-    intakeMocks.rpc.mockResolvedValue({ data: { duplicate: false }, error: null });
+    intakeMocks.receiveIntake.mockResolvedValue({ duplicate: false });
   });
 
   afterEach(() => {
@@ -222,7 +220,7 @@ describe("Phase 2: Cloudflare AI Gateway & Turnstile Verification", () => {
     });
     const blocked = await acceptIntake(missingTokenReq, "contact");
     expect(blocked.status).toBe(403);
-    expect(intakeMocks.rpc).not.toHaveBeenCalled();
+    expect(intakeMocks.receiveIntake).not.toHaveBeenCalled();
 
     const validReq = new NextRequest("https://www.dmf-talents.de/api/contact", {
       method: "POST",
@@ -239,8 +237,8 @@ describe("Phase 2: Cloudflare AI Gateway & Turnstile Verification", () => {
 
     const accepted = await acceptIntake(validReq, "contact");
     expect(accepted.status).toBe(200);
-    expect(intakeMocks.rpc).toHaveBeenCalledTimes(1);
-    const dbPayload = intakeMocks.rpc.mock.calls[0][1].p_payload;
+    expect(intakeMocks.receiveIntake).toHaveBeenCalledTimes(1);
+    const dbPayload = intakeMocks.receiveIntake.mock.calls[0][2];
     expect(dbPayload).not.toHaveProperty("cf-turnstile-response");
   });
 });

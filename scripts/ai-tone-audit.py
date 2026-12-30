@@ -2,7 +2,7 @@
 """
 DMF TALENTS - AI TONE & CLICHÉ DETECTOR
 ========================================
-Scans all 74 published blog posts in Supabase to detect:
+Scans all 74 published blog posts in Cloudflare D1 to detect:
 1. Typical German AI buzzwords, filler phrases, and clichés (KI-Floskeln).
 2. Formulaic sentence starters (e.g. "In Zeiten...", "Zusammenfassend...", "Es ist wichtig zu...").
 3. Overuse of repetitive syntactic patterns (e.g. excessive "nicht nur ..., sondern auch ...").
@@ -14,8 +14,7 @@ import json
 import urllib.request
 from collections import defaultdict
 
-SUPABASE_URL = "https://iihprcuhmilmymlbktpy.supabase.co"
-SERVICE_ROLE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImlpaHByY3VobWlsbXltbGJrdHB5Iiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc2NzYwNTk4MiwiZXhwIjoyMDgzMTgxOTgyfQ.JbraSUKjSW4iN1FV-bvBfL1CO943dk29ThQcD3ya0vQ"
+import dmf_d1
 
 # List of typical German AI clichés and buzzwords with regex patterns
 AI_PATTERNS = [
@@ -96,12 +95,8 @@ AI_PATTERNS = [
 ]
 
 def audit_ai_tone():
-    print("Fetching published posts from Supabase...")
-    req = urllib.request.Request(
-        f"{SUPABASE_URL}/rest/v1/posts?select=id,slug,title,content&order=published_at.desc",
-        headers={"apikey": SERVICE_ROLE_KEY, "Authorization": f"Bearer {SERVICE_ROLE_KEY}"}
-    )
-    posts = json.loads(urllib.request.urlopen(req).read().decode("utf-8"))
+    print("Fetching published posts from Cloudflare D1...")
+    posts = dmf_d1.posts()
     print(f"Loaded {len(posts)} posts.\n")
 
     findings = defaultdict(list)

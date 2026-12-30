@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
-import type { EmailOtpType } from "@supabase/supabase-js";
-import { createClient } from "@/utils/supabase/server";
+import { consumeAuthToken } from "@/lib/auth/service";
+import { createSessionRecord, SESSION_COOKIE_NAME, sessionCookieOptions } from "@/lib/auth/session";
+import { ensureStudentProfile, redeemStudentInviteCode } from "@/lib/db/student-portal";
+import type { ProgramTrack } from "@/lib/portal/types";
 
 function sanitizeNextPath(rawNext: string | null, fallback = "/portal"): string {
   if (!rawNext) return fallback;
@@ -13,46 +15,41 @@ function sanitizeNextPath(rawNext: string | null, fallback = "/portal"): string 
 
 export async function GET(request: NextRequest) {
   const { searchParams, origin } = new URL(request.url);
-  const code = searchParams.get("code");
-  const tokenHash = searchParams.get("token_hash");
-  const type = searchParams.get("type") as EmailOtpType | null;
+  const rawToken = searchParams.get("token") || searchParams.get("token_hash") || "";
+  const typeParam = searchParams.get("type");
   const requestedNext = searchParams.get("next");
 
-  const supabase = await createClient();
-  let authSucceeded = false;
+  const expectedType =
+    typeParam === "recovery" || typeParam === "password_reset"
+      ? "password_reset"
+      : typeParam === "email_confirm" || typeParam === "signup"
+        ? "email_confirm"
+        : undefined;
 
-  if (code) {
-    const { error } = await supabase.auth.exchangeCodeForSession(code);
-    authSucceeded = !error;
-  } else if (tokenHash && type) {
-    const { error } = await supabase.auth.verifyOtp({
-      type,
-      token_hash: tokenHash,
-    });
-    authSucceeded = !error;
-  }
+  const consumed = await consumeAuthToken(rawToken, expectedType).catch(() => null);
 
-  if (!authSucceeded) {
+  if (!consumed) {
     const fallbackLogin = requestedNext?.startsWith("/fuer-arbeitgeber/datenraum")
       ? "/fuer-arbeitgeber/datenraum?error=confirmation_failed"
       : "/portal/login?error=confirmation_failed";
     return NextResponse.redirect(new URL(fallbackLogin, origin));
   }
 
-  if (type === "recovery") {
-    return NextResponse.redirect(new URL("/auth/reset-password", origin));
+  const { user, tokenType } = consumed;
+  const { rawToken: sessionToken } = await createSessionRecord(user.id);
+
+  if (tokenType === "password_reset") {
+    const res = NextResponse.redirect(new URL("/auth/reset-password", origin));
+    res.cookies.set(SESSION_COOKIE_NAME, sessionToken, sessionCookieOptions());
+    return res;
   }
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  const isEmployer = user?.user_metadata?.account_type === "employer";
+  const isEmployer =
+    user.account_type === "employer" || user.user_metadata?.account_type === "employer";
   const defaultDestination = isEmployer ? "/fuer-arbeitgeber/datenraum" : "/portal";
   const destination = sanitizeNextPath(requestedNext, defaultDestination);
 
-  // If this is a student account, ensure student_profiles row and optional invite code are initialized
-  if (user && !user.is_anonymous && !isEmployer) {
+  if (!user.is_anonymous && !isEmployer) {
     try {
       const fullName =
         typeof user.user_metadata?.full_name === "string"
@@ -64,32 +61,33 @@ export async function GET(request: NextRequest) {
         typeof user.user_metadata?.program_track === "string"
           ? user.user_metadata.program_track
           : "azubi";
-      const programTrack = ["azubi", "skilled", "studium", "seasonal"].includes(rawTrack)
-        ? rawTrack
+      const programTrack: ProgramTrack = ["azubi", "skilled", "studium", "seasonal"].includes(
+        rawTrack
+      )
+        ? (rawTrack as ProgramTrack)
         : "azubi";
 
-      await supabase.from("student_profiles").upsert(
-        {
-          user_id: user.id,
-          full_name: fullName,
-          email: user.email || "",
-          phone,
-          program_track: programTrack,
-        },
-        { onConflict: "user_id" }
-      );
+      await ensureStudentProfile({
+        userId: user.id,
+        fullName,
+        email: user.email || "",
+        phone,
+        programTrack,
+      });
 
       const pendingCode =
         typeof user.user_metadata?.pending_invite_code === "string"
           ? user.user_metadata.pending_invite_code.trim()
           : "";
       if (pendingCode) {
-        await supabase.rpc("dmf_redeem_student_code", { p_code: pendingCode });
+        await redeemStudentInviteCode(user.id, pendingCode, user.is_anonymous);
       }
     } catch {
-      // Profile initialization fallback is handled inside getOrCreateStudentPortalBundle
+      // Fallback is handled inside getOrCreateStudentPortalBundle
     }
   }
 
-  return NextResponse.redirect(new URL(destination, origin));
+  const res = NextResponse.redirect(new URL(destination, origin));
+  res.cookies.set(SESSION_COOKIE_NAME, sessionToken, sessionCookieOptions());
+  return res;
 }
