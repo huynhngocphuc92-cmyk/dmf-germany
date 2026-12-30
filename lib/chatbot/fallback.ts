@@ -1,5 +1,5 @@
 import { APPOINTMENT_URL, SITE_URL } from "@/lib/site";
-import { PRIMARY_CONTACT } from "@/lib/company/contact";
+import { GERMANY_CONTACT, PRIMARY_CONTACT } from "@/lib/company/contact";
 
 export type SupportedChatLanguage = "de" | "en" | "vi";
 
@@ -164,6 +164,31 @@ const intents: [Topic, RegExp][] = [
   ],
 ];
 
+const bookingAnswers = {
+  de: `**Kontakt und Beratung:** Schlagen Sie im Formular einen Termin mit ${GERMANY_CONTACT.rawName} vor. Bitte warten Sie auf die Bestätigung des Teams.`,
+  en: `**Contact and booking:** Suggest a time to meet ${GERMANY_CONTACT.rawName} using the form. Please wait for the team to confirm your appointment.`,
+  vi: `**Liên hệ và đặt lịch:** Anh chị điền thời gian muốn gặp ${GERMANY_CONTACT.rawName} vào biểu mẫu và chờ đội ngũ DMF xác nhận lịch hẹn.`,
+};
+
+function isBookingRequest(text: string) {
+  if (
+    /\bumit\b/.test(text) &&
+    /\b(beratungstermin\w*|termin(?:e|en)?|appointments?|meeting|meet|hen|gap|dat lich)\b/.test(
+      text
+    )
+  )
+    return true;
+  if (
+    /\b(visa\w*|visum\w*|botschaft\w*|konsulat\w*|embassy|consulate|dai su quan|lanh su quan|thi thuc)\b/.test(
+      text
+    )
+  )
+    return false;
+  return /\b(beratungstermin\w*|termin(?:e|en|anfrage\w*|wunsch\w*|buch\w*)?|beratung (?:buchen|anfragen)|appointments?|(?:book|schedule|request) (?:a |an )?(?:meeting|consultation)|dat lich|lich hen|lich tu van)\b/.test(
+    text
+  );
+}
+
 export function getGuidedChatResponse(
   language: SupportedChatLanguage,
   userMessage: string
@@ -178,6 +203,11 @@ export function getGuidedChatResponse(
     /\b(services?|programs?|programmes?|leistungen|angebote|dich vu|chuong trinh)\b/.test(text)
       ? "general"
       : "unknown");
+  const appointmentLink = `[${t.links[6]}](${APPOINTMENT_URL})`;
+  const mailLink = `[${PRIMARY_CONTACT.email}](mailto:${PRIMARY_CONTACT.email})`;
+  if (topic !== "privacy" && isBookingRequest(text)) {
+    return `${bookingAnswers[language]}\n\n• ${appointmentLink}\n• [${t.links[5]}](${SITE_URL}/#contact)\n• ${mailLink}\n\n${t.notice}`;
+  }
   const paths = [
     "/services/azubi",
     "/services/skilled-workers",
@@ -214,11 +244,7 @@ export function getGuidedChatResponse(
     links.push(
       `[${language === "de" ? "Offizielle Informationen zur Anerkennung" : language === "en" ? "Official recognition information" : "Thông tin công nhận bằng chính thức"}](https://www.make-it-in-germany.com/en/visa-recognition/recognition/who-needs)`
     );
-  links.push(
-    link(5),
-    `[${t.links[6]}](${APPOINTMENT_URL})`,
-    `[${PRIMARY_CONTACT.email}](mailto:${PRIMARY_CONTACT.email})`
-  );
+  links.push(link(5), appointmentLink, mailLink);
   return `${t[topic]}\n\n${links.map((item) => `• ${item}`).join("\n")}\n\n${t.notice}`;
 }
 
@@ -279,10 +305,7 @@ export function detectMessageLanguage(
   return fallbackLanguage;
 }
 
-/**
- * Only strict GDPR/privacy deletion requests or bare email addresses bypass the AI
- * to enforce the deterministic legal notice. All other questions go to the AI consultant.
- */
+// Keep the booking link and privacy notices deterministic, even when AI is available.
 export function shouldUseGuidedCache(userMessage: string): boolean {
   const text = normalize(userMessage)
     .replace(/[^a-z0-9@]+/g, " ")
@@ -292,6 +315,7 @@ export function shouldUseGuidedCache(userMessage: string): boolean {
 
   if (
     PRIVACY_INTENT.test(text) ||
+    isBookingRequest(text) ||
     /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(userMessage.trim())
   ) {
     return true;

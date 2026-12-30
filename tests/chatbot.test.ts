@@ -8,10 +8,19 @@ vi.mock("@/lib/rate-limit", () => ({
 }));
 
 import { isGrokModelUnavailableError } from "@/lib/ai/grok";
-import { getFallbackChatResponse } from "@/lib/chatbot/fallback";
+import { getFallbackChatResponse, shouldUseGuidedCache } from "@/lib/chatbot/fallback";
 import { PRIMARY_CONTACT } from "@/lib/company/contact";
 
 describe("Curated public FAQ and shared model error detection", () => {
+  it("keeps privacy and embassy requests separate from DMF bookings", () => {
+    expect(shouldUseGuidedCache("How do I book a visa appointment at the embassy?")).toBe(false);
+    expect(shouldUseGuidedCache("Wie buche ich einen Termin bei der Botschaft?")).toBe(false);
+    expect(shouldUseGuidedCache("Đặt lịch tại đại sứ quán")).toBe(false);
+    expect(
+      getFallbackChatResponse("en", "Delete my personal data from my appointment with Umit")
+    ).toMatch(/^\*\*Privacy/);
+  });
+
   it("detects model unavailable errors reliably", () => {
     expect(
       isGrokModelUnavailableError(new Error("Model grok-4-fast-non-reasoning does not exist"))

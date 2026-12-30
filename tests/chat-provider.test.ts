@@ -86,6 +86,25 @@ describe("Public chat guided-only contract", () => {
     expect(mocks.rate).toHaveBeenCalledWith("chat:127.0.0.1", {});
     expect(fetchSpy).not.toHaveBeenCalled();
   });
+  it.each([
+    ["de", "Wie frage ich bei Umit einen Beratungstermin an?", "Bestätigung"],
+    ["en", "Can I book a consultation with Umit?", "wait for the team"],
+    ["vi", "Tôi muốn đặt lịch với Umit", "chờ đội ngũ DMF xác nhận"],
+  ])(
+    "routes booking requests directly to the appointment form in %s",
+    async (language, message, notice) => {
+      vi.stubEnv("OPENROUTER_API_KEY", "fixture-never-used");
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockRejectedValue(new Error("Network forbidden"));
+      const body = await (await POST(request({ language, message }))).json();
+      expect(body).toMatchObject({ mode: "guided", provider: "guided_engine" });
+      expect(body.message).toContain("Umit Elezov");
+      expect(body.message).toContain(notice);
+      expect(body.message.match(/https?:[^)]+/)?.[0]).toBe("https://www.dmf-talents.de/termin");
+      expect(fetchSpy).not.toHaveBeenCalled();
+    }
+  );
   it("accepts vn as the Vietnamese alias", async () => {
     const body = await (
       await POST(request({ message: "chi phi hoc nghe", language: "vn" }))
