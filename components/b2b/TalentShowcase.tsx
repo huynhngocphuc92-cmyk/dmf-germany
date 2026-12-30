@@ -2,7 +2,6 @@
 
 import { useState, useCallback, useRef } from "react";
 import Image from "next/image";
-import { useConsent, openConsentSettings } from "@/components/CookieConsent";
 import { DeferredInquiryModal } from "@/components/b2b/DeferredInquiryModal";
 import type { PublicCandidate } from "@/lib/candidates/public-profile";
 import { categoryLabelsI18n } from "@/app/admin/candidates/types";
@@ -31,9 +30,9 @@ import {
   Calendar,
   Award,
   X,
-  AlertCircle,
 } from "lucide-react";
-import { getEmbedUrl } from "@/lib/utils/youtube";
+import { candidateVideoSource } from "@/lib/media/candidate-video";
+import { CandidateVideo } from "@/components/candidates/CandidateVideo";
 
 // ============================================
 // TYPES
@@ -52,7 +51,7 @@ interface Candidate {
   experience: string;
   avatarUrl?: string | null;
   videoAvailable: boolean; // Deprecated: Use videoUrl instead. Kept for backward compatibility
-  videoUrl?: string; // YouTube URL for candidate introduction video
+  videoUrl?: string;
 }
 
 interface IndustryConfig {
@@ -138,11 +137,7 @@ const germanLevelConfig: Record<
   },
 };
 
-const isLocalVideo = (url?: string | null): boolean =>
-  Boolean(url && (url.startsWith("/") || url.toLowerCase().endsWith(".mp4")));
-
-const hasPlayableVideo = (url?: string | null): boolean =>
-  Boolean(url && (isLocalVideo(url) || getEmbedUrl(url)));
+const hasPlayableVideo = (url?: string | null) => Boolean(candidateVideoSource(url));
 
 // ============================================
 // SUB-COMPONENTS
@@ -314,8 +309,8 @@ interface VideoModalProps {
 
 function VideoModal({ candidate, isOpen, onClose, onRequestProfile }: VideoModalProps) {
   const { lang, t } = useLanguage();
-  const { externalMedia: media } = useConsent();
   if (!candidate) return null;
+  const video = candidateVideoSource(candidate.videoUrl);
 
   const industry = industryConfig[candidate.industry];
   const germanLevel = germanLevelConfig[candidate.germanLevel];
@@ -349,60 +344,8 @@ function VideoModal({ candidate, isOpen, onClose, onRequestProfile }: VideoModal
         </DialogHeader>
 
         {/* Video Player */}
-        {candidate.videoUrl && isLocalVideo(candidate.videoUrl) ? (
-          <div className="relative aspect-video bg-slate-950 overflow-hidden">
-            <video
-              src={candidate.videoUrl}
-              controls
-              autoPlay
-              preload="metadata"
-              playsInline
-              className="w-full h-full object-contain"
-              title={`Vorstellungsvideo - ${candidate.code}`}
-            />
-          </div>
-        ) : !media ? (
-          <div className="p-8 text-center">
-            <button onClick={openConsentSettings} className="text-primary underline">
-              {lang === "de"
-                ? "Externe Medien in den Datenschutzeinstellungen erlauben"
-                : lang === "en"
-                  ? "Allow external media in privacy settings"
-                  : "Cho phép nội dung ngoài trong cài đặt quyền riêng tư"}
-            </button>
-          </div>
-        ) : candidate.videoUrl ? (
-          <div className="relative aspect-video bg-black rounded-lg overflow-hidden">
-            {(() => {
-              const embedUrl = getEmbedUrl(candidate.videoUrl);
-
-              if (!embedUrl) {
-                // Invalid YouTube URL - show error
-                return (
-                  <div className="absolute inset-0 flex flex-col items-center justify-center bg-red-900/20 rounded-lg">
-                    <AlertCircle className="h-12 w-12 text-red-500 mb-2" />
-                    <p className="text-red-500 text-sm font-medium">
-                      {lang === "de"
-                        ? "Ungültiger Video-Link"
-                        : lang === "en"
-                          ? "Invalid video link"
-                          : "Liên kết video không hợp lệ"}
-                    </p>
-                  </div>
-                );
-              }
-
-              return (
-                <iframe
-                  src={embedUrl}
-                  className="w-full h-full rounded-lg"
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                  allowFullScreen
-                  title={`Vorstellungsvideo - ${candidate.code}`}
-                />
-              );
-            })()}
-          </div>
+        {video ? (
+          <CandidateVideo source={video} code={candidate.code} autoPlay />
         ) : (
           // Fallback: No video available
           <div className="relative aspect-video bg-gradient-to-br from-slate-900 to-slate-800 rounded-lg">

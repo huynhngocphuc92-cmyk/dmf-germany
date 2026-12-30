@@ -76,7 +76,6 @@ describe("D1 intake & notification workflow", () => {
     expect(rows).toEqual([
       { channel: "auto_reply", status: "pending" },
       { channel: "email", status: "pending" },
-      { channel: "telegram", status: "pending" },
     ]);
   });
 

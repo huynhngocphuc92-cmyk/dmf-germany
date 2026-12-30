@@ -1,8 +1,5 @@
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { resolveAiGatewayEndpoint } from "@/lib/ai/cloudflare-gateway";
-import { runWithGrokModelFallback } from "@/lib/ai/grok";
-import { runWithOpenRouterFallback } from "@/lib/ai/openrouter";
 import { extractTurnstileToken, verifyTurnstileToken } from "@/lib/cloudflare/turnstile";
 
 const intakeMocks = vi.hoisted(() => ({
@@ -29,7 +26,7 @@ vi.mock("@/lib/intake/notifications", () => ({ dispatchSubmission: intakeMocks.d
 
 import { acceptIntake } from "@/lib/intake/route";
 
-describe("Phase 2: Cloudflare AI Gateway & Turnstile Verification", () => {
+describe("Cloudflare Turnstile verification", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     intakeMocks.rate.mockResolvedValue({ success: true, remaining: 4, resetIn: 60 });
@@ -39,90 +36,6 @@ describe("Phase 2: Cloudflare AI Gateway & Turnstile Verification", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
-  });
-
-  it("routes OpenRouter & Grok through AI Gateway when account, gateway ID, and token are set", async () => {
-    vi.stubEnv("CF_AI_GATEWAY_ACCOUNT_ID", "acct-123");
-    vi.stubEnv("CF_AI_GATEWAY_ID", "dmf-ai-gateway");
-    vi.stubEnv("CF_AI_GATEWAY_TOKEN", "gw-secret-token");
-
-    const openRouterEndpoint = resolveAiGatewayEndpoint(
-      "openrouter",
-      "https://openrouter.ai/api/v1/chat/completions",
-      { cacheTtlSeconds: 1800, metadata: { surface: "chat" } }
-    );
-    expect(openRouterEndpoint.viaGateway).toBe(true);
-    expect(openRouterEndpoint.url).toBe(
-      "https://gateway.ai.cloudflare.com/v1/acct-123/dmf-ai-gateway/openrouter/v1/chat/completions"
-    );
-    expect(openRouterEndpoint.headers["cf-aig-authorization"]).toBe("Bearer gw-secret-token");
-    expect(openRouterEndpoint.headers["cf-aig-cache-ttl"]).toBe("1800");
-    expect(JSON.parse(openRouterEndpoint.headers["cf-aig-metadata"])).toMatchObject({
-      app: "dmf-talents",
-      provider: "openrouter",
-      surface: "chat",
-    });
-
-    const grokEndpoint = resolveAiGatewayEndpoint("grok", "https://api.x.ai/v1/chat/completions", {
-      skipCache: true,
-    });
-    expect(grokEndpoint.viaGateway).toBe(true);
-    expect(grokEndpoint.url).toBe(
-      "https://gateway.ai.cloudflare.com/v1/acct-123/dmf-ai-gateway/grok/v1/chat/completions"
-    );
-    expect(grokEndpoint.headers["cf-aig-skip-cache"]).toBe("true");
-    expect(grokEndpoint.headers["cf-aig-cache-ttl"]).toBeUndefined();
-
-    const fetchMock = vi.fn().mockImplementation(() =>
-      Promise.resolve(
-        new Response(
-          JSON.stringify({
-            model: "test-model",
-            choices: [{ message: { content: "Gateway response" } }],
-            usage: { prompt_tokens: 10, completion_tokens: 5 },
-          }),
-          { status: 200 }
-        )
-      )
-    );
-    vi.stubGlobal("fetch", fetchMock);
-
-    await runWithOpenRouterFallback("or-key", [{ role: "user", content: "Hallo" }]);
-    await runWithGrokModelFallback("xai-key", [{ role: "user", content: "Hallo" }]);
-
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(fetchMock.mock.calls[0][0]).toBe(
-      "https://gateway.ai.cloudflare.com/v1/acct-123/dmf-ai-gateway/openrouter/v1/chat/completions"
-    );
-    expect((fetchMock.mock.calls[0][1].headers as Record<string, string>).Authorization).toBe(
-      "Bearer or-key"
-    );
-    expect(
-      (fetchMock.mock.calls[0][1].headers as Record<string, string>)["cf-aig-authorization"]
-    ).toBe("Bearer gw-secret-token");
-
-    expect(fetchMock.mock.calls[1][0]).toBe(
-      "https://gateway.ai.cloudflare.com/v1/acct-123/dmf-ai-gateway/grok/v1/chat/completions"
-    );
-    expect(
-      (fetchMock.mock.calls[1][1].headers as Record<string, string>)["cf-aig-authorization"]
-    ).toBe("Bearer gw-secret-token");
-  });
-
-  it("falls back directly to provider URLs without gateway headers when AI Gateway token is unset", () => {
-    vi.stubEnv("CF_AI_GATEWAY_ACCOUNT_ID", "acct-123");
-    vi.stubEnv("CF_AI_GATEWAY_ID", "dmf-ai-gateway");
-    vi.stubEnv("CF_AI_GATEWAY_TOKEN", "");
-
-    const endpoint = resolveAiGatewayEndpoint(
-      "openrouter",
-      "https://openrouter.ai/api/v1/chat/completions"
-    );
-    expect(endpoint).toEqual({
-      url: "https://openrouter.ai/api/v1/chat/completions",
-      headers: {},
-      viaGateway: false,
-    });
   });
 
   it("skips Turnstile verification outside production when TURNSTILE_SECRET is unset", async () => {

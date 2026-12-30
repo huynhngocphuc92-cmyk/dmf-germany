@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useConsent, openConsentSettings } from "@/components/CookieConsent";
 import Image from "next/image";
 import { motion } from "framer-motion";
 import {
@@ -31,7 +30,8 @@ import {
 } from "@/app/admin/candidates/types";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 
-import { getEmbedUrl } from "@/lib/utils/youtube";
+import { candidateVideoSource } from "@/lib/media/candidate-video";
+import { CandidateVideo } from "@/components/candidates/CandidateVideo";
 
 interface CandidateCardProps {
   candidate: PublicCandidate;
@@ -178,13 +178,11 @@ export const CandidateCard = ({
 }: CandidateCardProps) => {
   const { lang, t } = useLanguage();
   const [imageError, setImageError] = useState(false);
-  const [videoError, setVideoError] = useState(false);
-  const { externalMedia: videoAllowed } = useConsent();
   const { isShortlisted, toggleShortlist } = useCandidateShortlist();
   const savedInShortlist = isShortlisted(candidate.id);
 
   const candidateCode = candidate.display_code || getCandidateCode(candidate.id);
-  const embedUrl = candidate.video_url ? getEmbedUrl(candidate.video_url) : null;
+  const video = candidateVideoSource(candidate.video_url);
   const categoryLabel = candidate.category
     ? categoryLabelsI18n[candidate.category]?.[lang] || candidate.category
     : "";
@@ -502,61 +500,9 @@ export const CandidateCard = ({
             </div>
           )}
 
-          {/* Video Section - Native HTML5 Video or Iframe directly in card */}
-          {candidate.video_url && (
-            <div className="mt-3 pt-3 border-t border-border">
-              {candidate.video_url.startsWith("/") || candidate.video_url.endsWith(".mp4") ? (
-                <div className="relative aspect-video rounded-lg overflow-hidden bg-slate-950 border border-slate-200">
-                  <video
-                    src={candidate.video_url}
-                    controls
-                    preload="metadata"
-                    playsInline
-                    className="w-full h-full object-cover"
-                    title={`Vorstellungsvideo - ${candidateCode}`}
-                  />
-                </div>
-              ) : embedUrl && !videoAllowed ? (
-                <button
-                  type="button"
-                  className="w-full rounded-lg bg-slate-100 p-4 text-xs text-slate-700"
-                  onClick={openConsentSettings}
-                >
-                  {lang === "de"
-                    ? "Video ansehen: externe Medien in den Datenschutzeinstellungen erlauben."
-                    : lang === "en"
-                      ? "Watch video: allow external media in privacy settings."
-                      : "Xem video: cho phép video bên ngoài trong cài đặt quyền riêng tư."}
-                </button>
-              ) : embedUrl && !videoError ? (
-                <div className="relative aspect-video rounded-lg overflow-hidden bg-black">
-                  <iframe
-                    src={embedUrl}
-                    className="w-full h-full"
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                    allowFullScreen
-                    title={`Video - ${candidateCode}`}
-                    onLoad={() => setVideoError(false)}
-                    onError={() => setVideoError(true)}
-                  />
-                </div>
-              ) : (
-                <div className="relative aspect-video rounded-lg overflow-hidden bg-gray-100 border border-gray-200 flex items-center justify-center">
-                  <p className="text-sm text-gray-500 text-center px-4">
-                    {!embedUrl || videoError
-                      ? lang === "vn"
-                        ? "Liên kết video không hợp lệ"
-                        : lang === "en"
-                          ? "Invalid video link"
-                          : "Video-Link ungültig"
-                      : lang === "vn"
-                        ? "Đang tải video..."
-                        : lang === "en"
-                          ? "Loading video..."
-                          : "Video wird geladen..."}
-                  </p>
-                </div>
-              )}
+          {video && (
+            <div className="mt-3 border-t border-border pt-3">
+              <CandidateVideo source={video} code={candidateCode} />
             </div>
           )}
         </CardContent>

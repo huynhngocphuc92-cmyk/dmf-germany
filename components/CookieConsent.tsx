@@ -9,7 +9,7 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog";
-import { CONSENT_KEY, decodeConsent, type Consent } from "@/lib/consent";
+import { CONSENT_KEY, decodeConsent } from "@/lib/consent";
 const EVENT = "cookieConsentChange";
 let memory: string | null = null;
 function read() {
@@ -51,44 +51,33 @@ const copy = {
   de: {
     title: "Ihre Datenschutzeinstellungen",
     description:
-      "Notwendige Funktionen bleiben aktiv. Sie entscheiden getrennt über Statistik und externe Videos. Ihre Auswahl können Sie jederzeit im Seitenende ändern.",
-    analytics: "Statistik (Cloudflare)",
-    media: "Externe Videos (YouTube)",
-    accept: "Alle erlauben",
+      "Notwendige Funktionen bleiben aktiv. Sie entscheiden, ob wir erfolgreiche Anfragen für unsere Statistik zählen dürfen. Ihre Auswahl können Sie jederzeit im Seitenende ändern.",
+    accept: "Statistik erlauben",
     reject: "Nur notwendige",
-    save: "Auswahl speichern",
     privacy: "Datenschutzerklärung",
   },
   en: {
     title: "Your privacy choices",
     description:
-      "Essential functions remain active. Choose separately for analytics and external videos. You can change your choice in the footer at any time.",
-    analytics: "Analytics (Cloudflare)",
-    media: "External videos (YouTube)",
-    accept: "Allow all",
+      "Essential functions remain active. Choose whether we can count successful requests for analytics. You can change your choice in the footer at any time.",
+    accept: "Allow analytics",
     reject: "Necessary only",
-    save: "Save choices",
     privacy: "Privacy policy",
   },
   vn: {
     title: "Lựa chọn quyền riêng tư",
     description:
-      "Chức năng cần thiết luôn hoạt động. Anh chị chọn riêng cho thống kê và video bên ngoài. Có thể thay đổi lựa chọn tại cuối trang bất cứ lúc nào.",
-    analytics: "Thống kê (Cloudflare)",
-    media: "Video bên ngoài (YouTube)",
-    accept: "Cho phép tất cả",
+      "Chức năng cần thiết luôn hoạt động. Bạn có thể cho phép chúng tôi thống kê số yêu cầu gửi thành công. Có thể thay đổi lựa chọn tại cuối trang bất cứ lúc nào.",
+    accept: "Cho phép thống kê",
     reject: "Chỉ cần thiết",
-    save: "Lưu lựa chọn",
     privacy: "Chính sách bảo mật",
   },
 };
-function ConsentPanel({ value, onClose }: { value: Consent; onClose: () => void }) {
+function ConsentPanel({ onClose }: { onClose: () => void }) {
   const { lang } = useLanguage();
   const t = copy[lang];
-  const [analytics, setAnalytics] = useState(value.analytics);
-  const [media, setMedia] = useState(value.externalMedia);
-  function save(a: boolean, m: boolean) {
-    saveConsent(a, m);
+  function save(analytics: boolean) {
+    saveConsent(analytics, false);
     onClose();
   }
   const button =
@@ -105,41 +94,15 @@ function ConsentPanel({ value, onClose }: { value: Consent; onClose: () => void 
           <DialogTitle>{t.title}</DialogTitle>
           <DialogDescription className="leading-relaxed">{t.description}</DialogDescription>
         </DialogHeader>
-        <div className="space-y-4 py-3">
-          <label className="flex items-center gap-3 text-sm">
-            <input
-              type="checkbox"
-              checked={analytics}
-              onChange={(e) => setAnalytics(e.target.checked)}
-              className="h-5 w-5 accent-primary"
-            />
-            {t.analytics}
-          </label>
-          <label className="flex items-center gap-3 text-sm">
-            <input
-              type="checkbox"
-              checked={media}
-              onChange={(e) => setMedia(e.target.checked)}
-              className="h-5 w-5 accent-primary"
-            />
-            {t.media}
-          </label>
-        </div>
         <Link href="/datenschutz" onClick={onClose} className="text-sm text-primary underline">
           {t.privacy}
         </Link>
         <div className="grid sm:grid-cols-2 gap-3 mt-2">
-          <button className={button} onClick={() => save(false, false)}>
+          <button className={button} onClick={() => save(false)}>
             {t.reject}
           </button>
-          <button className={button} onClick={() => save(true, true)}>
+          <button className={button} onClick={() => save(true)}>
             {t.accept}
-          </button>
-          <button
-            className="sm:col-span-2 min-h-11 rounded-lg bg-primary text-primary-foreground px-4 py-3 font-semibold text-sm"
-            onClick={() => save(analytics, media)}
-          >
-            {t.save}
           </button>
         </div>
       </DialogContent>
@@ -164,7 +127,6 @@ export function CookieConsent() {
   return (
     <ConsentPanel
       key={`${value.analytics}:${value.externalMedia}`}
-      value={value}
       onClose={() => {
         setOpened(false);
         setDismissed(true);

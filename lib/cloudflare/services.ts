@@ -11,22 +11,5 @@ export function workerBindings() {
 }
 
 export function workersAIEnabled() {
-  return (
-    process.env.DMF_AI_PROVIDER === "workers-ai" ||
-    (process.env.APP_ENV === "production" && process.env.DMF_AI_PROVIDER !== "legacy")
-  );
-}
-
-export function cloudflareMailEnabled() {
-  return (
-    process.env.DMF_MAIL_PROVIDER === "cloudflare" ||
-    (process.env.APP_ENV === "production" && process.env.DMF_MAIL_PROVIDER !== "legacy")
-  );
-}
-
-export function r2UploadsEnabled() {
-  return (
-    process.env.DMF_UPLOAD_PROVIDER === "r2" ||
-    (process.env.APP_ENV === "production" && process.env.DMF_UPLOAD_PROVIDER !== "legacy")
-  );
+  return process.env.DMF_AI_PROVIDER === "workers-ai" || process.env.APP_ENV === "production";
 }

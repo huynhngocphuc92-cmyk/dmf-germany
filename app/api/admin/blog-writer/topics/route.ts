@@ -18,15 +18,11 @@ export async function GET(request: NextRequest) {
     const systemPrompt = buildTopicSuggestionsPrompt(language, category);
 
     const messages: TextMessage[] = [{ role: "user", content: systemPrompt }];
-    const result = await generateText(
-      messages,
-      {
-        maxTokens: 900,
-        temperature: 0.5,
-        timeoutMs: 18000,
-      },
-      "blog"
-    );
+    const result = await generateText(messages, {
+      maxTokens: 900,
+      temperature: 0.5,
+      timeoutMs: 18000,
+    });
     const rawText = result.text;
 
     if (!rawText) {

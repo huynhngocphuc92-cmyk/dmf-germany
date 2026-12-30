@@ -1,7 +1,8 @@
 import Link from "next/link";
-import { textProvider, WORKERS_AI_MODEL } from "@/lib/ai/text";
+import { IndexNowControl } from "./indexnow-control";
+import { WORKERS_AI_MODEL } from "@/lib/ai/text";
 import { requireAdmin } from "@/lib/auth/admin";
-import { cloudflareMailEnabled, workerBindings, workersAIEnabled } from "@/lib/cloudflare/services";
+import { workerBindings, workersAIEnabled } from "@/lib/cloudflare/services";
 import { teamRecipient } from "@/lib/email/routing";
 import { operationsHealth } from "@/lib/ops/health";
 
@@ -27,13 +28,13 @@ export default async function SettingsPage() {
     ["Ảnh công khai & Media", "Cloudflare R2 · dmf-talents-media", !!env?.DMF_PUBLIC_MEDIA?.put],
     [
       "Thư giao dịch",
-      cloudflareMailEnabled() ? "Cloudflare Email Sending" : "SMTP / Resend",
+      "Cloudflare Email Sending",
       delivery.smtpConfigured && delivery.deliveryEnabled,
     ],
     [
       "AI văn bản",
-      workersAIEnabled() ? WORKERS_AI_MODEL : (textProvider() ?? "Tắt"),
-      workersAIEnabled() ? !!env?.AI?.run : !!textProvider(),
+      workersAIEnabled() ? WORKERS_AI_MODEL : "Tắt",
+      workersAIEnabled() && !!env?.AI?.run,
     ],
     [
       "Thống kê",
@@ -104,6 +105,18 @@ export default async function SettingsPage() {
           </div>
         ))}
       </dl>
+      <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-5">
+        <h2 className="font-semibold">Kết nối ngoài Cloudflare</h2>
+        <p className="text-sm text-slate-600">
+          Zoho nhận thư tại hộp thư chung. GitHub lưu mã và chạy kiểm thử trước khi triển khai.
+          Video và bản đồ tải từ Cloudflare. Liên kết YouTube chỉ mở khi người xem bấm vào.
+        </p>
+        <p className="text-sm text-slate-600">
+          Worker chỉ gửi địa chỉ trang công khai đến IndexNow khi có yêu cầu. Không gửi hồ sơ cá
+          nhân hoặc nội dung biểu mẫu.
+        </p>
+        <IndexNowControl />
+      </section>
       <div className="flex flex-wrap gap-5 text-sm text-blue-700 underline">
         <Link href="/admin/analytics">Thống kê</Link>
         <Link href="/admin/requests">Hộp thư quản trị</Link>

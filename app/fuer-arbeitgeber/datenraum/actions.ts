@@ -8,7 +8,7 @@ import type { PublicCandidate } from "@/lib/candidates/public-profile";
 import { getPublicCandidates } from "@/lib/db/candidates";
 import { newUuid } from "@/lib/db/d1";
 import { createEmployerDataRoomInquiry, listInquiriesByEmail } from "@/lib/db/requests";
-import { mailSender, teamRecipient, telegramConfig } from "@/lib/email/routing";
+import { mailSender, teamRecipient } from "@/lib/email/routing";
 import { getMailTransporter } from "@/lib/email/transporter";
 import { isNotificationDeliveryEnabled } from "@/lib/env/runtime";
 import { escapeHtml } from "@/lib/sanitize";
@@ -390,19 +390,6 @@ async function notifyAdminEmployerDataRoomAction(
 
   const title = `Arbeitgeber-Datenraum: ${actionLabelDe} (#${item.candidateCode})`;
   const adminUrl = `${SITE_URL}/admin/requests`;
-
-  const telegram = telegramConfig();
-  if (telegram) {
-    await fetch(`https://api.telegram.org/bot${telegram.token}/sendMessage`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: AbortSignal.timeout(8000),
-      body: JSON.stringify({
-        chat_id: telegram.chatId,
-        text: `${title}\nFirma: ${employer.companyName} (${employer.contactPerson})\nE-Mail: ${employer.email}\nKandidat: #${item.candidateCode} (${item.profession})\nTerminwunsch: ${item.preferredSlotDe}\n${adminUrl}`,
-      }),
-    }).catch(() => null);
-  }
 
   const transporter = getMailTransporter();
   const from = mailSender();

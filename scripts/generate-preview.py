@@ -90,9 +90,6 @@ def generate_preview():
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>DMF Talents — B2B Editorial & Content Preview Portal (23 Articles)</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
   <style>
     :root {
       --primary: #1e3a5f;
@@ -108,7 +105,7 @@ def generate_preview():
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
       background: var(--bg-main);
       color: var(--text-main);
       display: flex;
@@ -232,7 +229,7 @@ def generate_preview():
       margin-bottom: 4px;
     }
     .item-num {
-      font-family: 'JetBrains Mono', monospace;
+      font-family: ui-monospace, monospace;
       font-size: 11px;
       font-weight: 700;
       color: var(--accent);
@@ -576,8 +573,8 @@ def generate_preview():
         <div class="seo-title">SEO & GEO Metadata (Dữ liệu phục vụ Bot tìm kiếm & AI)</div>
         <div class="seo-row"><span class="seo-label">Meta Title:</span> <span id="view-meta-title"></span></div>
         <div class="seo-row"><span class="seo-label">Meta Description:</span> <span id="view-meta-desc"></span></div>
-        <div class="seo-row"><span class="seo-label">Slug URL:</span> <code id="view-slug" style="font-family: 'JetBrains Mono', monospace; color: var(--accent); background: #f1f5f9; padding: 2px 6px; border-radius: 4px;"></code></div>
-        <div class="seo-row"><span class="seo-label">File Markdown:</span> <code id="view-filename" style="font-family: 'JetBrains Mono', monospace; color: #475569; background: #f1f5f9; padding: 2px 6px; border-radius: 4px;"></code></div>
+        <div class="seo-row"><span class="seo-label">Slug URL:</span> <code id="view-slug" style="font-family: ui-monospace, monospace; color: var(--accent); background: #f1f5f9; padding: 2px 6px; border-radius: 4px;"></code></div>
+        <div class="seo-row"><span class="seo-label">File Markdown:</span> <code id="view-filename" style="font-family: ui-monospace, monospace; color: #475569; background: #f1f5f9; padding: 2px 6px; border-radius: 4px;"></code></div>
       </div>
 
       <!-- MAIN ARTICLE BODY -->

@@ -28,3 +28,6 @@ public/
 # Environment files
 .env*
 !.env.example
+
+# Simplified Natural Earth map data
+components/map/germany.json

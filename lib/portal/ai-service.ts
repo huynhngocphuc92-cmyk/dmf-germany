@@ -1,7 +1,4 @@
-import { GoogleGenerativeAI } from "@google/generative-ai";
-import { DEFAULT_GEMINI_MODEL, runWithGeminiFallback } from "@/lib/ai/gemini";
 import { generateText, textProvider } from "@/lib/ai/text";
-import { workersAIEnabled } from "@/lib/cloudflare/services";
 import type {
   DocumentTypeKey,
   DocumentVariant,
@@ -39,13 +36,6 @@ async function runPortalTextAI(
   userPayload: string,
   maxTokens = 900
 ): Promise<string | null> {
-  const isUnmockedTest =
-    process.env.NODE_ENV === "test" &&
-    typeof (globalThis.fetch as { mock?: unknown })?.mock === "undefined";
-  if (isUnmockedTest) {
-    return null;
-  }
-
   if (textProvider()) {
     try {
       const { text } = await generateText(
@@ -59,20 +49,7 @@ async function runPortalTextAI(
         return text;
       }
     } catch {
-      // Fall through to Gemini or deterministic fallback
-    }
-  }
-
-  if (workersAIEnabled()) return null;
-  const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY;
-  if (geminiKey) {
-    try {
-      const { text } = await runWithGeminiFallback(geminiKey, systemPrompt, [], userPayload);
-      if (text?.trim()) {
-        return text;
-      }
-    } catch {
-      // Fall through to deterministic fallback
+      // Use the local fallback without sending the profile to another service.
     }
   }
 
@@ -272,7 +249,7 @@ STRENGEQUALITÄTSREGELN (Anti-KI-Klischees):
 }
 
 /**
- * 3. AI Kiểm tra Hồ sơ & Cross-Check (Multimodal OCR khi có Gemini + Kiểm tra định dạng/hạn trung thực)
+ * Kiểm tra định dạng và hạn khai báo. Chuyên viên đối chiếu nội dung bản scan.
  */
 export async function inspectStudentDocument(params: {
   profile: StudentProfile;
@@ -281,7 +258,6 @@ export async function inspectStudentDocument(params: {
   fileName: string;
   fileSize: number;
   mimeType: string;
-  fileBytes?: Uint8Array;
 }): Promise<StudentOcrResult> {
   const warnings: string[] = [];
 
@@ -328,98 +304,7 @@ export async function inspectStudentDocument(params: {
         : `Đã kiểm tra định dạng & hạn khai báo của "${params.fileName}" – phát hiện ${warnings.length} điểm cần lưu ý trước khi chuyên viên DMF duyệt.`,
   };
 
-  const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY;
-  if (
-    workersAIEnabled() ||
-    !apiKey ||
-    !params.fileBytes ||
-    params.fileBytes.byteLength === 0 ||
-    params.fileSize > 8 * 1024 * 1024
-  ) {
-    return formatOnlyResult;
-  }
-
-  try {
-    const genAI = new GoogleGenerativeAI(apiKey);
-    const model = genAI.getGenerativeModel({
-      model: process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
-    });
-
-    const prompt = `Bạn là chuyên viên thẩm định hồ sơ du học nghề & lao động Đức (DMF Talents).
-Hãy đọc trực tiếp nội dung file đính kèm và đối chiếu với loại giấy tờ yêu cầu: "${params.docType}" (${variantLabel}).
-Thông tin hồ sơ ứng viên đã khai báo:
-- Họ tên: "${params.profile.full_name || ""}"
-- Ngày sinh: "${params.profile.date_of_birth || ""}"
-- Số hộ chiếu: "${params.profile.passport_number || ""}"
-
-Trả về DUY NHẤT một JSON object hợp lệ với cấu trúc:
-{
-  "documentMatchesType": boolean,
-  "qualityScore": number (0..100, dựa trên độ rõ nét, dấu mộc, chữ ký),
-  "extractedFullName": string | null,
-  "extractedBirthDate": string | null,
-  "extractedDocumentNumber": string | null,
-  "extractedExpiryDate": string | null,
-  "warnings": string[] (cảnh báo tiếng Việt nếu mờ, sai loại giấy tờ, lệch họ tên/ngày sinh hoặc thiếu dấu dịch thuật),
-  "summaryVn": string (tóm tắt kết quả OCR ngắn gọn 1-2 câu bằng tiếng Việt)
-}`;
-
-    const result = await model.generateContent(
-      [
-        { text: prompt },
-        {
-          inlineData: {
-            data: Buffer.from(params.fileBytes).toString("base64"),
-            mimeType: params.mimeType,
-          },
-        },
-      ],
-      { timeout: 15000 }
-    );
-    const rawText = result.response.text() || "";
-    const parsed = extractJsonBlock<Partial<StudentOcrResult>>(rawText, {});
-    if (typeof parsed.summaryVn !== "string" || !parsed.summaryVn.trim()) {
-      return formatOnlyResult;
-    }
-
-    const mergedWarnings = Array.from(
-      new Set([
-        ...warnings,
-        ...(Array.isArray(parsed.warnings)
-          ? parsed.warnings.filter((w): w is string => typeof w === "string" && w.trim().length > 0)
-          : []),
-      ])
-    );
-
-    return {
-      documentMatchesType:
-        typeof parsed.documentMatchesType === "boolean" ? parsed.documentMatchesType : true,
-      qualityScore:
-        typeof parsed.qualityScore === "number"
-          ? Math.min(100, Math.max(0, Math.round(parsed.qualityScore)))
-          : formatOnlyResult.qualityScore,
-      extractedFullName:
-        typeof parsed.extractedFullName === "string" && parsed.extractedFullName.trim()
-          ? parsed.extractedFullName.trim()
-          : undefined,
-      extractedBirthDate:
-        typeof parsed.extractedBirthDate === "string" && parsed.extractedBirthDate.trim()
-          ? parsed.extractedBirthDate.trim()
-          : undefined,
-      extractedDocumentNumber:
-        typeof parsed.extractedDocumentNumber === "string" && parsed.extractedDocumentNumber.trim()
-          ? parsed.extractedDocumentNumber.trim()
-          : undefined,
-      extractedExpiryDate:
-        typeof parsed.extractedExpiryDate === "string" && parsed.extractedExpiryDate.trim()
-          ? parsed.extractedExpiryDate.trim()
-          : undefined,
-      warnings: mergedWarnings,
-      summaryVn: parsed.summaryVn.trim(),
-    };
-  } catch {
-    return formatOnlyResult;
-  }
+  return formatOnlyResult;
 }
 
 /**

@@ -1,34 +1,20 @@
 import { workersAIEnabled, workerBindings } from "@/lib/cloudflare/services";
 import { withDeadline } from "@/lib/requests/deadline";
 import { ProviderError, type ProviderRequestOptions } from "./provider-runtime";
-import { runWithOpenRouterFallback, type OpenRouterMessage } from "./openrouter";
-import { runWithGrokModelFallback } from "./grok";
-
-export type TextMessage = OpenRouterMessage;
-type UseCase = "blog" | "general";
+export interface TextMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
 
 export const WORKERS_AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 
-export function textProvider(scope: UseCase = "general") {
-  if (workersAIEnabled()) return "workers-ai";
-  if (process.env.OPENROUTER_API_KEY?.trim()) return "openrouter";
-  if (scope === "blog" && process.env.XAI_API_KEY?.trim()) return "grok";
-  return null;
+export function textProvider() {
+  return workersAIEnabled() ? "workers-ai" : null;
 }
 
-// Explicit provider selection. A failed Worker request must never forward a CV,
-// chat or other customer data to a different provider.
-export async function generateText(
-  messages: TextMessage[],
-  options: ProviderRequestOptions = {},
-  scope: UseCase = "general"
-) {
-  const provider = textProvider(scope);
-  if (provider === "openrouter")
-    return runWithOpenRouterFallback(process.env.OPENROUTER_API_KEY!.trim(), messages, options);
-  if (provider === "grok")
-    return runWithGrokModelFallback(process.env.XAI_API_KEY!.trim(), messages, options);
-  if (!provider) throw new ProviderError("model_unavailable");
+// No external retry. Callers can use their local, deterministic response on failure.
+export async function generateText(messages: TextMessage[], options: ProviderRequestOptions = {}) {
+  if (!textProvider()) throw new ProviderError("model_unavailable");
   const ai = workerBindings()?.AI;
   if (!ai?.run) throw new ProviderError("unavailable");
   const controller = new AbortController();

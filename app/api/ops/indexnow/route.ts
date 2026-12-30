@@ -1,3 +1,4 @@
+import { isProductionDeploy } from "@/lib/env/runtime";
 import { NextResponse } from "next/server";
 import { opsAuthorized, opsHeaders } from "@/lib/ops/auth";
 import {
@@ -16,7 +17,12 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: opsHeaders });
   }
 
-  const urls = buildIndexNowUrlList();
+  const urls = await buildIndexNowUrlList().catch(() => null);
+  if (!urls)
+    return NextResponse.json(
+      { error: "Published pages unavailable" },
+      { status: 503, headers: opsHeaders }
+    );
   return NextResponse.json(
     {
       status: "ready",
@@ -35,22 +41,30 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: opsHeaders });
   }
 
-  let customUrls: string[] | undefined;
-  try {
-    const raw = await request.text();
-    if (raw.trim().length > 0) {
-      const parsed = JSON.parse(raw) as { urls?: unknown };
-      if (Array.isArray(parsed.urls)) {
-        customUrls = parsed.urls.filter((u): u is string => typeof u === "string");
-      }
-    }
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400, headers: opsHeaders });
+  if (!isProductionDeploy()) {
+    return NextResponse.json({ error: "Production only" }, { status: 403, headers: opsHeaders });
   }
-
-  const summary = await submitIndexNowBatch(customUrls);
-  return NextResponse.json(summary, {
-    status: summary.ok ? 200 : 502,
-    headers: opsHeaders,
-  });
+  try {
+    const text = await request.text();
+    const parsed = text.trim() ? JSON.parse(text) : {};
+    if (
+      !parsed ||
+      typeof parsed !== "object" ||
+      Array.isArray(parsed) ||
+      Object.keys(parsed).some((name) => name !== "urls") ||
+      (parsed.urls !== undefined &&
+        (!Array.isArray(parsed.urls) ||
+          !parsed.urls.every((url: unknown) => typeof url === "string")))
+    ) {
+      throw new RangeError();
+    }
+    const summary = await submitIndexNowBatch(parsed.urls);
+    return NextResponse.json(summary, { status: summary.ok ? 200 : 502, headers: opsHeaders });
+  } catch (error) {
+    const invalid = error instanceof SyntaxError || error instanceof RangeError;
+    return NextResponse.json(
+      { error: invalid ? "Invalid public URLs" : "Published pages unavailable" },
+      { status: invalid ? 400 : 503, headers: opsHeaders }
+    );
+  }
 }

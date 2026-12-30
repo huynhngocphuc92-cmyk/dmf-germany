@@ -33,7 +33,7 @@ export interface Candidate {
   phone?: string;
   date_of_birth?: string;
   avatar_url?: string;
-  video_url?: string; // YouTube video URL for candidate introduction video
+  video_url?: string; // Public R2 video or explicit external link
 
   // Professional Info
   category: CandidateCategory;
@@ -73,7 +73,7 @@ export interface CandidateFormData {
   is_featured: boolean;
   notes?: string;
   avatar_url?: string;
-  video_url?: string; // YouTube video URL for candidate introduction video
+  video_url?: string; // Public R2 video or explicit external link
 }
 
 // ============================================

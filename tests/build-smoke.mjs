@@ -231,7 +231,7 @@ const env = {
   APP_ENV: "preview",
   DMF_FIXTURE_PORT: String(fixturePort),
   DMF_FIXTURE_KEY: fixtureKey,
-  DMF_AI_PROVIDER: "legacy",
+  DMF_AI_PROVIDER: "disabled",
   NEXT_PUBLIC_TURNSTILE_SITE_KEY: "",
   TURNSTILE_SECRET: "",
   NEXT_TELEMETRY_DISABLED: "1",
@@ -911,7 +911,7 @@ try {
     .all(appointmentKey);
   assert.deepEqual(
     jobs.map((r) => r.channel),
-    ["auto_reply", "email", "telegram"]
+    ["auto_reply", "email"]
   );
   assert.ok(jobs.every((r) => r.status === "pending"));
   assert.equal((await fetch(base + "/api/portal/storage")).status, 401);

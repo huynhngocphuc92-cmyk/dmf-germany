@@ -84,11 +84,13 @@ it("treats missing configuration as skipped, not sent", async () => {
     error: "telegram_not_configured",
   });
 });
-it("checks Telegram's application-level result, even for HTTP 200", async () => {
+it("retires old Telegram jobs even when legacy credentials remain", async () => {
   vi.stubEnv("TELEGRAM_BOT_TOKEN", "fixture");
   vi.stubEnv("TELEGRAM_CHAT_ID", "fixture");
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response('{"ok":false}', { status: 200 })));
-  expect((await deliverNotification({ ...job, channel: "telegram" })).status).toBe("failed");
+  expect((await deliverNotification({ ...job, channel: "telegram" })).status).toBe("skipped");
+  expect(fetch).not.toHaveBeenCalled();
+  expect(mocks.send).not.toHaveBeenCalled();
 });
 it("does not dispatch a job already claimed by another request", async () => {
   mocks.claimRetry.mockResolvedValue(null);

@@ -5,6 +5,9 @@ const mocks = vi.hoisted(() => ({
   batch: vi.fn(),
 }));
 vi.mock("server-only", () => ({}));
+vi.mock("@opennextjs/cloudflare", () => ({
+  getCloudflareContext: () => ({ env: { DMF_EMAIL: { send: vi.fn() } } }),
+}));
 vi.mock("@/lib/db/d1", () => ({
   isD1Configured: mocks.isD1Configured,
 }));
@@ -26,16 +29,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.isD1Configured.mockReturnValue(true);
   vi.stubEnv("DMF_OPS_TOKEN", "fixture-token");
-  vi.stubEnv("DMF_MAIL_PROVIDER", "smtp");
-  for (const key of [
-    "SMTP_HOST",
-    "SMTP_USER",
-    "SMTP_PASSWORD",
-    "CONTACT_EMAIL",
-    "TELEGRAM_BOT_TOKEN",
-    "TELEGRAM_CHAT_ID",
-  ])
-    vi.stubEnv(key, "fixture");
+  vi.stubEnv("CONTACT_EMAIL", "test@example.invalid");
   vi.stubEnv("VERCEL_ENV", "production");
 });
 afterEach(() => vi.unstubAllEnvs());
@@ -73,7 +67,7 @@ it("reports healthy aggregates and configuration failures truthfully without sen
     due: 0,
   });
   expect((await GET(request())).status).toBe(200);
-  vi.stubEnv("SMTP_PASSWORD", "");
+  vi.stubEnv("CONTACT_EMAIL", "");
   expect((await GET(request())).status).toBe(503);
   expect(mocks.batch).not.toHaveBeenCalled();
 });

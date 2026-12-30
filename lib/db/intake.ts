@@ -182,8 +182,7 @@ export async function receiveIntake(
     );
   }
 
-  const channels: Array<"email" | "telegram" | "auto_reply"> =
-    kind === "lead" ? ["email", "telegram"] : ["email", "telegram", "auto_reply"];
+  const channels = kind === "lead" ? ["email"] : ["email", "auto_reply"];
   for (const channel of channels) {
     statements.push(
       db

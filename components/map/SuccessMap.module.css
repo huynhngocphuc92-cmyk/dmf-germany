@@ -1,0 +1,47 @@
+.map:global(.leaflet-container) {
+  height: 100%;
+  width: 100%;
+  z-index: 0;
+  background: #dcedf1;
+  font-family: inherit;
+}
+
+.pin:global(.leaflet-marker-icon) {
+  border: 3px solid white;
+  border-radius: 50%;
+  background: #06776e;
+  box-shadow:
+    0 1px 5px #0f354d40,
+    0 0 0 4px #06776e20;
+}
+
+.pin:focus-visible {
+  outline: 3px solid #143c69;
+  outline-offset: 3px;
+}
+
+.label:global(.leaflet-tooltip) {
+  border: 0;
+  padding: 2px 8px;
+  background: transparent;
+  box-shadow: none;
+  color: #14354a;
+  font-weight: 650;
+  font-size: clamp(11px, 1.2vw, 14px);
+  text-shadow:
+    0 0 3px white,
+    0 0 4px white;
+}
+.label:global(.leaflet-tooltip)::before {
+  display: none;
+}
+
+.credit {
+  position: absolute;
+  right: 10px;
+  bottom: 6px;
+  z-index: 400;
+  color: #46616d;
+  font-size: 10px;
+  pointer-events: none;
+}

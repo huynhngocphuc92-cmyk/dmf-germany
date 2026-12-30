@@ -1,7 +1,8 @@
+import { describe } from "vitest";
+import { candidateVideoSource } from "@/lib/media/candidate-video";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { generateText, WORKERS_AI_MODEL } from "@/lib/ai/text";
 import { getMailTransporter, isMailConfigured } from "@/lib/email/transporter";
-import { telegramConfig } from "@/lib/email/routing";
 import { deleteAdminImage, uploadAdminImage } from "@/lib/media/admin-images";
 import { searchLibraryImages } from "@/lib/blog/library-images";
 import { recordEdgeTelemetry } from "@/lib/cloudflare/edge-worker";
@@ -35,7 +36,7 @@ it("uses the Workers AI binding for blog and other text with bounded generation"
     response: " answer ",
     usage: { prompt_tokens: 5, completion_tokens: 3 },
   });
-  expect(await generateText(messages, { maxTokens: 220 }, "blog")).toEqual({
+  expect(await generateText(messages, { maxTokens: 220 })).toEqual({
     text: "answer",
     modelName: WORKERS_AI_MODEL,
     usage: { inputTokens: 5, outputTokens: 3 },
@@ -62,7 +63,6 @@ it("fails locally on empty, failed and hung Worker calls without exporting promp
 it("sends one message with Cloudflare reply-to, checks the receipt and never retries with Resend", async () => {
   vi.stubEnv("TELEGRAM_BOT_TOKEN", "legacy");
   vi.stubEnv("TELEGRAM_CHAT_ID", "legacy");
-  expect(telegramConfig()).toBeNull();
   const mail = {
     from: { name: "DMF", address: "test@example.invalid" },
     to: { name: "", address: "team@example.invalid" },
@@ -136,4 +136,38 @@ it("only tags successful opted-in requests with a known form type", () => {
     );
   }
   expect(writeDataPoint.mock.calls.map(([p]) => p.blobs[6])).toEqual(["appointment", "", "", ""]);
+});
+
+describe("public R2 video delivery", () => {
+  it("keeps public video requests on the DMF R2 domain", () => {
+    for (const path of [
+      "/candidates/videos/test.mp4",
+      "https://media.dmf-talents.de/candidates/videos/test.mp4",
+    ]) {
+      expect(candidateVideoSource(path)).toEqual({
+        kind: "r2",
+        url: "https://media.dmf-talents.de/candidates/videos/test.mp4",
+      });
+    }
+    expect(
+      candidateVideoSource("https://media.dmf-talents.de/candidates/videos/test.webm")?.kind
+    ).toBe("r2");
+  });
+  it.each([
+    "//other.invalid/path.mp4",
+    "https://other.invalid/test.mp4",
+    "/api/portal/storage?path=test.mp4",
+    "storage://student-documents/portal/test/video.mp4",
+    "/candidates/videos/../../a.mp4",
+    "https://media.dmf-talents.de/candidates/videos/test.mp4?token=test",
+    "https://youtube.com.invalid/watch?v=abcdefghijk",
+  ])("rejects untrusted or private video source %s", (value) => {
+    expect(candidateVideoSource(value)).toBeNull();
+  });
+  it("keeps a legacy video as a click-only link instead of a third-party player", () => {
+    expect(candidateVideoSource("https://youtu.be/abcdefghijk?tracking=1")).toEqual({
+      kind: "link",
+      url: "https://www.youtube.com/watch?v=abcdefghijk",
+    });
+  });
 });

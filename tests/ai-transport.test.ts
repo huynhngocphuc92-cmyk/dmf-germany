@@ -1,130 +1,106 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { runWithGrokModelFallback } from "@/lib/ai/grok";
-import {
-  DEFAULT_OPENROUTER_FREE_FALLBACK_MODEL,
-  DEFAULT_OPENROUTER_PAID_BACKUP_MODEL,
-  DEFAULT_OPENROUTER_PRIMARY_MODEL,
-  getOpenRouterCandidateModels,
-  runWithOpenRouterFallback,
-} from "@/lib/ai/openrouter";
-const messages = [{ role: "user" as const, content: "Synthetic test only" }];
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { analyzeChatSessionWithAI } from "@/app/admin/chats/actions";
+import { generateText, WORKERS_AI_MODEL } from "@/lib/ai/text";
+
+const mocks = vi.hoisted(() => ({ run: vi.fn(), requireAdmin: vi.fn(), session: vi.fn() }));
+vi.mock("server-only", () => ({}));
+vi.mock("@opennextjs/cloudflare", () => ({
+  getCloudflareContext: () => ({ env: { AI: { run: mocks.run } } }),
+}));
+vi.mock("@/lib/auth/admin", () => ({ requireAdmin: mocks.requireAdmin }));
+vi.mock("@/lib/db/requests", () => ({ getChatSessionBySessionId: mocks.session }));
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.stubEnv("APP_ENV", "production");
+  vi.stubEnv("OPENROUTER_API_KEY", "unused");
+  vi.stubEnv("XAI_API_KEY", "unused");
+  vi.stubEnv("GEMINI_API_KEY", "unused");
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("external request forbidden")));
+  mocks.session.mockResolvedValue({
+    messages: [{ role: "user", content: "Wir möchten Personal einstellen." }],
+    lead_email: "example@example.invalid",
+    lead_phone: "0123456789",
+    lead_company: "Test GmbH",
+  });
+});
 afterEach(() => {
+  expect(fetch).not.toHaveBeenCalled();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
-describe("bounded provider transport", () => {
-  it("builds the 3-tier OpenRouter model chain (DeepSeek V4.1 Flash 1017 + Gemma 4 paid ZDR + Gemma 4 free)", () => {
-    vi.stubEnv("OPENROUTER_PRIMARY_MODEL", "");
-    vi.stubEnv("OPENROUTER_FREE_FALLBACK_MODEL", "");
-    vi.stubEnv("OPENROUTER_PAID_BACKUP_MODEL", "");
-    expect(getOpenRouterCandidateModels()).toEqual([
-      DEFAULT_OPENROUTER_PRIMARY_MODEL,
-      DEFAULT_OPENROUTER_PAID_BACKUP_MODEL,
-      DEFAULT_OPENROUTER_FREE_FALLBACK_MODEL,
-    ]);
-    expect(getOpenRouterCandidateModels()).toEqual([
-      "deepseek/deepseek-v4.1-flash-1017",
-      "google/gemma-4-26b-a4b-it",
-      "google/gemma-4-26b-a4b-it:free",
-    ]);
+
+describe("private conversation analysis", () => {
+  it("requires admin access before reading a conversation or invoking AI", async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error("denied"));
+    expect(await analyzeChatSessionWithAI("test")).toBeNull();
+    expect(mocks.session).not.toHaveBeenCalled();
+    expect(mocks.run).not.toHaveBeenCalled();
   });
 
-  it("enforces ZDR provider routing and price ceiling on paid OpenRouter models and falls back to :free on error", async () => {
-    vi.stubEnv("OPENROUTER_PRIMARY_MODEL", "deepseek/deepseek-v4.1-flash-1017");
-    vi.stubEnv("OPENROUTER_PAID_BACKUP_MODEL", "google/gemma-4-26b-a4b-it");
-    vi.stubEnv("OPENROUTER_FREE_FALLBACK_MODEL", "google/gemma-4-26b-a4b-it:free");
-
-    const fetch = vi
-      .fn()
-      .mockResolvedValueOnce(new Response("{}", { status: 402 }))
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            model: "google/gemma-4-26b-a4b-it:free",
-            choices: [{ message: { content: "Antwort von Gemma Free Fallback" } }],
-            usage: { prompt_tokens: 42, completion_tokens: 18 },
-          }),
-          { status: 200 }
-        )
-      );
-    vi.stubGlobal("fetch", fetch);
-
-    const result = await runWithOpenRouterFallback("fixture-or-key", messages);
-    expect(result).toEqual({
-      text: "Antwort von Gemma Free Fallback",
-      usage: { inputTokens: 42, outputTokens: 18 },
-      modelName: "google/gemma-4-26b-a4b-it:free",
+  it("uses Workers AI without attaching contact fields to the conversation", async () => {
+    mocks.run.mockResolvedValue({
+      response: JSON.stringify({ summary: "Personalbedarf", segment: "b2b_employer" }),
     });
-    expect(fetch).toHaveBeenCalledTimes(2);
-    const firstPayload = JSON.parse(fetch.mock.calls[0][1].body);
-    expect(firstPayload.model).toBe("deepseek/deepseek-v4.1-flash-1017");
-    expect(firstPayload.models).toEqual([
-      "deepseek/deepseek-v4.1-flash-1017",
-      "google/gemma-4-26b-a4b-it",
-    ]);
-    expect(firstPayload.reasoning).toEqual({ effort: "none" });
-    expect(firstPayload.max_tokens).toBe(450);
-    expect(firstPayload.provider).toMatchObject({
-      zdr: true,
-      data_collection: "deny",
-      max_price: { prompt: 0.25, completion: 1.0 },
+    expect(await analyzeChatSessionWithAI("test")).toMatchObject({
+      summary: "Personalbedarf",
+      segment: "b2b_employer",
     });
-    expect(firstPayload.provider.ignore).toEqual(
-      expect.arrayContaining(["baidu", "alibaba", "deepseek"])
-    );
-
-    const secondPayload = JSON.parse(fetch.mock.calls[1][1].body);
-    expect(secondPayload.model).toBe("google/gemma-4-26b-a4b-it:free");
-    expect(secondPayload.models).toBeUndefined();
-    expect(secondPayload.provider).toBeUndefined();
+    expect(mocks.run).toHaveBeenCalledOnce();
+    const [model, input] = mocks.run.mock.calls[0];
+    expect(model).toBe(WORKERS_AI_MODEL);
+    expect(input.messages[1].content).toContain("Personal einstellen");
+    expect(JSON.stringify(input)).not.toMatch(/example@|0123456789|Test GmbH/);
   });
 
-  it("honors the configured model before fallbacks and never exposes raw error details", async () => {
-    vi.stubEnv("XAI_MODEL", "configured-model");
-    vi.stubEnv("XAI_FALLBACK_MODELS", "alternate-model,third-model");
-    const fetch = vi
-      .fn()
-      .mockResolvedValue(
-        new Response(JSON.stringify({ error: { message: "fixture-secret" } }), { status: 401 })
-      );
-    vi.stubGlobal("fetch", fetch);
-    await expect(runWithGrokModelFallback("fixture-secret", messages)).rejects.toMatchObject({
-      code: "authentication",
-      message: "authentication",
-    });
-    expect(fetch).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(fetch.mock.calls[0][1].body).model).toBe("configured-model");
+  it.each(["backend failure", "malformed response"])(
+    "uses the local draft on %s",
+    async (failure) => {
+      if (failure === "backend failure")
+        mocks.run.mockRejectedValue(new Error("private provider response"));
+      else mocks.run.mockResolvedValue({ response: "{} malformed" });
+      const result = await analyzeChatSessionWithAI("test");
+      expect(result?.segment).toBe("b2b_employer");
+      expect(result?.followUpEmailDraft).toContain("DMF Talents");
+      expect(JSON.stringify(result)).not.toContain("private provider response");
+      expect(mocks.run).toHaveBeenCalledOnce();
+    }
+  );
+
+  it("does not start AI requests on empty transcripts", async () => {
+    mocks.session.mockResolvedValue({ messages: [] });
+    await analyzeChatSessionWithAI("test");
+    expect(mocks.run).not.toHaveBeenCalled();
   });
-  it("limits explicitly configured unavailable-model fallbacks to two attempts", async () => {
-    vi.stubEnv("XAI_MODEL", "missing-model");
-    vi.stubEnv("XAI_FALLBACK_MODELS", "alternate-model,third-model");
-    const fetch = vi.fn().mockResolvedValue(new Response("{}", { status: 404 }));
-    vi.stubGlobal("fetch", fetch);
-    await expect(runWithGrokModelFallback("fixture-key", messages)).rejects.toMatchObject({
+  it("cannot reactivate external services through stale environment values", async () => {
+    vi.stubEnv("APP_ENV", "preview");
+    vi.stubEnv("DMF_AI_PROVIDER", "legacy");
+    await expect(generateText([{ role: "user", content: "test" }])).rejects.toMatchObject({
       code: "model_unavailable",
     });
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(mocks.run).not.toHaveBeenCalled();
   });
-  it("aborts an unresponsive provider at its deadline", async () => {
-    const fetch = vi.fn(
-      (_url, init: { signal: AbortSignal }) =>
-        new Promise((_resolve, reject) => {
-          init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
-        })
-    );
-    vi.stubGlobal("fetch", fetch);
-    await expect(
-      runWithGrokModelFallback("fixture-key", messages, { timeoutMs: 20 })
-    ).rejects.toMatchObject({ name: "TimeoutError" });
-    expect(fetch).toHaveBeenCalledTimes(1);
+  it("cancels a running request without forwarding it elsewhere", async () => {
+    const controller = new AbortController();
+    mocks.run.mockReturnValue(new Promise(() => {}));
+    const answer = generateText([{ role: "user", content: "test" }], { signal: controller.signal });
+    controller.abort();
+    await expect(answer).rejects.toMatchObject({ code: "timeout" });
+    expect(mocks.run.mock.calls[0][2].signal.aborted).toBe(true);
   });
-  it("rejects empty provider completions rather than claiming AI success", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(new Response(JSON.stringify({ choices: [] })))
-    );
-    await expect(runWithGrokModelFallback("fixture-key", messages)).rejects.toMatchObject({
-      code: "invalid_response",
-    });
-  });
+});
+
+it("keeps map layers and fonts on the local deployment", () => {
+  const regions = JSON.parse(readFileSync("components/map/germany.json", "utf8"));
+  expect(
+    new Set(regions.features.map((f: { properties: { name: string } }) => f.properties.name)).size
+  ).toBe(16);
+  expect(readFileSync("components/map/SuccessMap.tsx", "utf8")).not.toMatch(
+    /TileLayer|tile\.openstreetmap/
+  );
+  expect(readFileSync("app/layout.tsx", "utf8")).not.toContain("next/font/google");
+  expect(readFileSync("next.config.ts", "utf8")).not.toMatch(
+    /tile\.openstreetmap|picsum\.photos|images\.unsplash/
+  );
 });

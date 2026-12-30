@@ -18,26 +18,12 @@ const nextConfig: NextConfig = {
   // Resolve dynamic blog metadata before headers: old URLs must be real 308s,
   // and unpublished posts real 404s, rather than streamed 200 responses.
   htmlLimitedBots: /.*/,
-  // Public R2 uploads and legacy image sources
+  // Only optimize assets from the DMF public R2 domain
   images: {
     formats: ["image/avif", "image/webp"],
     // Add quality options to fix warnings
     qualities: [75, 90],
-    remotePatterns: [
-      { protocol: "https", hostname: "media.dmf-talents.de", pathname: "/**" },
-      {
-        protocol: "https",
-        hostname: "images.unsplash.com", // Common placeholder source
-      },
-      {
-        protocol: "https",
-        hostname: "picsum.photos", // Blog writer placeholder source
-      },
-      {
-        protocol: "https",
-        hostname: "dmf.edu.vn", // Allow legacy images if any
-      },
-    ],
+    remotePatterns: [{ protocol: "https", hostname: "media.dmf-talents.de", pathname: "/**" }],
   },
 
   // 2. Server Actions: Increase body size limit for file uploads (5MB)
@@ -62,7 +48,7 @@ const nextConfig: NextConfig = {
           },
           {
             key: "X-DNS-Prefetch-Control",
-            value: "on",
+            value: "off",
           },
           {
             key: "Strict-Transport-Security",
@@ -91,10 +77,10 @@ const nextConfig: NextConfig = {
               "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://static.cloudflareinsights.com https://challenges.cloudflare.com",
               "style-src 'self' 'unsafe-inline'",
               "font-src 'self'",
-              "img-src 'self' data: blob: https://images.unsplash.com https://picsum.photos https://dmf.edu.vn https://*.tile.openstreetmap.org https://media.dmf-talents.de",
+              "img-src 'self' data: blob: https://media.dmf-talents.de",
               "media-src 'self' blob: https://media.dmf-talents.de",
-              "connect-src 'self' https://*.tile.openstreetmap.org https://cloudflareinsights.com https://challenges.cloudflare.com https://media.dmf-talents.de",
-              "frame-src https://www.youtube-nocookie.com https://challenges.cloudflare.com",
+              "connect-src 'self' https://cloudflareinsights.com https://challenges.cloudflare.com https://media.dmf-talents.de",
+              "frame-src https://challenges.cloudflare.com",
               "frame-ancestors 'self'",
               "form-action 'self'",
               "base-uri 'self'",

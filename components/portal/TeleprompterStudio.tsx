@@ -691,17 +691,17 @@ export function TeleprompterStudio({
 
           <div className="space-y-2 pt-2 border-t border-slate-100">
             <label className="text-sm font-bold text-slate-900 block">
-              2. Đường dẫn Video giới thiệu chính thức (YouTube Unlisted / Storage URL)
+              2. Video giới thiệu trong hồ sơ
             </label>
             <p className="text-xs text-slate-500">
-              Tự động điền khi bạn bấm &ldquo;Gắn trực tiếp vào Hồ sơ&rdquo; hoặc dán link YouTube
-              Unlisted vào đây.
+              Bấm &ldquo;Gắn trực tiếp vào Hồ sơ&rdquo; để lưu video riêng trên Cloudflare R2. Bạn
+              vẫn có thể dùng liên kết YouTube có sẵn.
             </p>
             <Input
               type="url"
               value={videoUrl}
               onChange={(e) => onVideoUrlChange(e.target.value)}
-              placeholder="https://youtu.be/... hoặc link Storage"
+              placeholder="Đường dẫn video trong hồ sơ"
             />
           </div>
 

@@ -1,6 +1,10 @@
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const run = vi.hoisted(() => vi.fn());
+vi.mock("@opennextjs/cloudflare", () => ({
+  getCloudflareContext: () => ({ env: { AI: { run } } }),
+}));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/rate-limit", () => ({
   checkRateLimit: async () => ({ success: true, remaining: 19, resetIn: 60 }),
@@ -17,9 +21,10 @@ import { POST as generateRoiBrief } from "@/app/api/roi/brief/route";
 import { POST as checkPathway } from "@/app/api/pathway-check/route";
 import { translateAndStandardizeCVEntries } from "@/lib/portal/ai-service";
 
-describe("AI Ecosystem Endpoints & OpenRouter Unification", () => {
+describe("AI Ecosystem Endpoints & Workers AI", () => {
   beforeEach(() => {
-    vi.stubEnv("OPENROUTER_API_KEY", "");
+    run.mockReset();
+    vi.stubEnv("DMF_AI_PROVIDER", "disabled");
   });
 
   afterEach(() => {
@@ -63,36 +68,19 @@ describe("AI Ecosystem Endpoints & OpenRouter Unification", () => {
     expect(guidedBody.matches[0].id).toBe("cand-1");
     expect(guidedBody.matches[0].matchScore).toBeGreaterThan(guidedBody.matches[1].matchScore);
 
-    // Now test OpenRouter AI mode
-    vi.stubEnv("OPENROUTER_API_KEY", "test-or-key");
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(
-        new Response(
-          JSON.stringify({
-            model: "google/gemma-4-26b-a4b-it:free",
-            choices: [
-              {
-                message: {
-                  content: JSON.stringify({
-                    summary: "Top Pflege-Match mit B2 und 3 Jahren Krankenhauserfahrung.",
-                    matches: [
-                      {
-                        id: "cand-1",
-                        matchScore: 97,
-                        reason: "Erfüllt B2-Pflegeanforderung und besitzt 3 Jahre Erfahrung.",
-                      },
-                    ],
-                  }),
-                },
-              },
-            ],
-          }),
-          { status: 200 }
-        )
-      )
-    );
-
+    vi.stubEnv("DMF_AI_PROVIDER", "workers-ai");
+    run.mockResolvedValue({
+      response: JSON.stringify({
+        summary: "Top Pflege-Match mit B2 und 3 Jahren Krankenhauserfahrung.",
+        matches: [
+          {
+            id: "cand-1",
+            matchScore: 97,
+            reason: "Erfüllt B2-Pflegeanforderung und besitzt 3 Jahre Erfahrung.",
+          },
+        ],
+      }),
+    });
     const aiRes = await matchCandidates(
       new NextRequest("http://localhost/api/candidates/match", {
         method: "POST",
@@ -171,40 +159,26 @@ describe("AI Ecosystem Endpoints & OpenRouter Unification", () => {
     expect(body.data.roadmapSteps.length).toBeGreaterThanOrEqual(3);
   });
 
-  it("routes Student Portal CV standardization through OpenRouter when OPENROUTER_API_KEY is configured", async () => {
-    vi.stubEnv("OPENROUTER_API_KEY", "test-or-key");
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          model: "google/gemma-4-26b-a4b-it:free",
-          choices: [
-            {
-              message: {
-                content: JSON.stringify({
-                  education: [
-                    {
-                      id: "edu-1",
-                      fromMonth: "2020-09",
-                      toMonth: "2023-06",
-                      institutionVn: "Trường THPT Lê Quý Đôn",
-                      institutionDe: "Oberschule Le Quy Don",
-                      location: "Da Nang",
-                      degreeVn: "Tốt nghiệp THPT",
-                      degreeDe: "Allgemeine Hochschulreife (Abitur-Äquivalent)",
-                      detailsDe: "Schwerpunkt Naturwissenschaften",
-                    },
-                  ],
-                  work: [],
-                }),
-              },
-            },
-          ],
-        }),
-        { status: 200 }
-      )
-    );
-    vi.stubGlobal("fetch", fetchMock);
-
+  it("standardizes portal CVs through Workers AI", async () => {
+    vi.stubEnv("DMF_AI_PROVIDER", "workers-ai");
+    run.mockResolvedValue({
+      response: JSON.stringify({
+        education: [
+          {
+            id: "edu-1",
+            fromMonth: "2020-09",
+            toMonth: "2023-06",
+            institutionVn: "Trường THPT Lê Quý Đôn",
+            institutionDe: "Oberschule Le Quy Don",
+            location: "Da Nang",
+            degreeVn: "Tốt nghiệp THPT",
+            degreeDe: "Allgemeine Hochschulreife (Abitur-Äquivalent)",
+            detailsDe: "Schwerpunkt Naturwissenschaften",
+          },
+        ],
+        work: [],
+      }),
+    });
     const standardized = await translateAndStandardizeCVEntries({
       targetProfession: "Pflegefachfrau",
       programTrack: "azubi",
@@ -225,7 +199,7 @@ describe("AI Ecosystem Endpoints & OpenRouter Unification", () => {
       work: [],
     });
 
-    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(run).toHaveBeenCalledOnce();
     expect(standardized.education[0].institutionDe).toBe("Oberschule Le Quy Don");
     expect(standardized.education[0].detailsDe).toBe("Schwerpunkt Naturwissenschaften");
   });

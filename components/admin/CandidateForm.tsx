@@ -447,16 +447,17 @@ export function CandidateForm({ open, onOpenChange, candidate, onSuccess }: Cand
 
           {/* Video URL */}
           <div className="space-y-2">
-            <Label htmlFor="video_url">Video-Link (YouTube)</Label>
+            <Label htmlFor="video_url">Video-Link (Cloudflare R2)</Label>
             <Input
               id="video_url"
               type="url"
               value={formData.video_url}
               onChange={(e) => handleChange("video_url", e.target.value)}
-              placeholder="https://youtu.be/... hoặc https://www.youtube.com/watch?v=..."
+              placeholder="https://media.dmf-talents.de/candidates/videos/…mp4"
             />
             <p className="text-xs text-slate-500">
-              YouTube-Link für das Einführungsvideo des Kandidaten (optional)
+              Öffentlich freigegebenes Video aus Cloudflare R2 (MP4 oder WebM). YouTube-Links öffnen
+              sich nur auf Klick.
             </p>
           </div>
 

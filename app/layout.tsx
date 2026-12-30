@@ -1,6 +1,7 @@
 import React from "react";
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { GeistSans as geistSans } from "geist/font/sans";
+import { GeistMono as geistMono } from "geist/font/mono";
 import "./globals.css";
 import { LanguageProvider } from "@/components/providers/LanguageProvider";
 import { RequestContextCapture } from "@/components/providers/RequestContextCapture";
@@ -12,14 +13,6 @@ import { CookieConsent } from "@/components/CookieConsent";
 import { MobileStickyBar } from "@/components/layout/MobileStickyBar";
 
 import { SITE_URL, SITE_NAME, SITE_DESCRIPTION } from "@/lib/site";
-
-const geistSans = Geist({ subsets: ["latin"], variable: "--font-geist-sans", display: "swap" });
-const geistMono = Geist_Mono({
-  preload: false,
-  subsets: ["latin"],
-  variable: "--font-geist-mono",
-  display: "swap",
-});
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),

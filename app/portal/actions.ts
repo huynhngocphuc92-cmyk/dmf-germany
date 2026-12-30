@@ -5,7 +5,6 @@ import { redirect } from "next/navigation";
 import { isAdminUser } from "@/lib/auth/admin-policy";
 import { signInWithPassword, signUpWithPassword } from "@/lib/auth/service";
 import { destroyCurrentSession, getSessionUser } from "@/lib/auth/session";
-import { workersAIEnabled } from "@/lib/cloudflare/services";
 import {
   createStudentMotivationLetter,
   deleteStudentMotivationLetter,
@@ -18,7 +17,7 @@ import {
   updateStudentProfileRecord,
   upsertStudentDocument,
 } from "@/lib/db/student-portal";
-import { mailSender, teamRecipient, telegramConfig } from "@/lib/email/routing";
+import { mailSender, teamRecipient } from "@/lib/email/routing";
 import { getMailTransporter } from "@/lib/email/transporter";
 import { isNotificationDeliveryEnabled } from "@/lib/env/runtime";
 import {
@@ -36,7 +35,6 @@ import {
 import {
   createSignedReadUrl,
   createSignedUploadUrl,
-  getPrivateObjectBytes,
   headPrivateObject,
   hydrateDocumentsWithSignedUrls,
   hydrateProfileVideoSignedUrl,
@@ -487,19 +485,6 @@ async function notifyAdminStudentDossierSubmitted(profile: StudentProfile): Prom
   const title = `Hồ sơ Học viên mới chờ duyệt: ${profile.full_name || profile.email}`;
   const adminUrl = `${SITE_URL}/admin/candidates`;
 
-  const telegram = telegramConfig();
-  if (telegram) {
-    await fetch(`https://api.telegram.org/bot${telegram.token}/sendMessage`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: AbortSignal.timeout(8000),
-      body: JSON.stringify({
-        chat_id: telegram.chatId,
-        text: `${title}\nDiện: ${profile.program_track.toUpperCase()} • Tiếng Đức: ${profile.german_level}\nNghề mục tiêu: ${profile.target_profession || "Chưa điền"}\nKiểm duyệt tại: ${adminUrl}`,
-      }),
-    }).catch(() => null);
-  }
-
   const transporter = getMailTransporter();
   const from = mailSender();
   const recipient = teamRecipient();
@@ -898,14 +883,6 @@ export async function finalizeStudentDocumentUploadAction(input: {
       };
     }
 
-    let fileBytes: Uint8Array | undefined;
-    const hasGeminiKey =
-      !workersAIEnabled() &&
-      Boolean(process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY);
-    if ((profile.ai_enabled || isAdmin) && hasGeminiKey && input.fileSize <= 8 * 1024 * 1024) {
-      fileBytes = (await getPrivateObjectBytes(input.storagePath)) || undefined;
-    }
-
     const ocrResult =
       profile.ai_enabled || isAdmin
         ? await inspectStudentDocument({
@@ -915,7 +892,6 @@ export async function finalizeStudentDocumentUploadAction(input: {
             fileName: input.fileName,
             fileSize: input.fileSize,
             mimeType: input.mimeType,
-            fileBytes,
           })
         : null;
 
@@ -981,11 +957,6 @@ export async function uploadStudentDocumentAction(formData: FormData): Promise<{
       };
     }
 
-    const fileBytes =
-      (profile.ai_enabled || isAdmin) && file.size <= 8 * 1024 * 1024
-        ? new Uint8Array(rawBuffer)
-        : undefined;
-
     const ocrResult =
       profile.ai_enabled || isAdmin
         ? await inspectStudentDocument({
@@ -995,7 +966,6 @@ export async function uploadStudentDocumentAction(formData: FormData): Promise<{
             fileName: file.name,
             fileSize: file.size,
             mimeType: file.type,
-            fileBytes,
           })
         : null;
 

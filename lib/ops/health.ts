@@ -2,7 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { isD1Configured } from "@/lib/db/d1";
 import { getNotificationHealth } from "@/lib/db/intake";
-import { telegramConfig, teamRecipient } from "@/lib/email/routing";
+import { teamRecipient } from "@/lib/email/routing";
 import { isMailConfigured } from "@/lib/email/transporter";
 import { isNotificationDeliveryEnabled, isPreviewDeploy } from "@/lib/env/runtime";
 
@@ -19,10 +19,10 @@ export async function operationsHealth() {
   const configuration = {
     databaseConfigured: isD1Configured(),
     smtpConfigured: isMailConfigured() && Boolean(teamRecipient()),
-    telegramConfigured: Boolean(telegramConfig()),
+    // Backwards compatibility for existing read-only monitoring clients.
+    telegramConfigured: false,
     deliveryEnabled: isNotificationDeliveryEnabled(),
   };
-  // Telegram is optional; its absence is informational, not a required-email outage.
   const configured =
     configuration.databaseConfigured &&
     configuration.smtpConfigured &&

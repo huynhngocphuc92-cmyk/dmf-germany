@@ -1,15 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 const mocks = vi.hoisted(() => ({
-  grok: vi.fn(),
-  gemini: vi.fn(),
+  run: vi.fn(),
   admin: vi.fn(),
   rate: vi.fn(),
   denied: vi.fn(),
 }));
 vi.mock("server-only", () => ({}));
-vi.mock("@/lib/ai/grok", () => ({ runWithGrokModelFallback: mocks.grok }));
-vi.mock("@/lib/ai/gemini", () => ({ runWithGeminiFallback: mocks.gemini }));
+vi.mock("@opennextjs/cloudflare", () => ({
+  getCloudflareContext: () => ({ env: { AI: { run: mocks.run } } }),
+}));
 vi.mock("@/lib/auth/admin", () => ({ requireAdmin: mocks.admin }));
 vi.mock("@/lib/auth/admin-http", () => ({ adminAuthorizationResponse: mocks.denied }));
 vi.mock("@/lib/rate-limit", () => ({
@@ -37,8 +37,6 @@ beforeEach(() => {
   mocks.admin.mockResolvedValue({ user: { id: "fixture-admin" } });
 });
 afterEach(() => {
-  expect(mocks.grok).not.toHaveBeenCalled();
-  expect(mocks.gemini).not.toHaveBeenCalled();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
@@ -93,7 +91,7 @@ describe("Public chat guided-only contract", () => {
   ])(
     "routes booking requests directly to the appointment form in %s",
     async (language, message, notice) => {
-      vi.stubEnv("OPENROUTER_API_KEY", "fixture-never-used");
+      vi.stubEnv("DMF_AI_PROVIDER", "workers-ai");
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
         .mockRejectedValue(new Error("Network forbidden"));
@@ -103,6 +101,7 @@ describe("Public chat guided-only contract", () => {
       expect(body.message).toContain(notice);
       expect(body.message.match(/https?:[^)]+/)?.[0]).toBe("https://www.dmf-talents.de/termin");
       expect(fetchSpy).not.toHaveBeenCalled();
+      expect(mocks.run).not.toHaveBeenCalled();
     }
   );
   it("accepts vn as the Vietnamese alias", async () => {
@@ -216,30 +215,16 @@ describe("Public chat guided-only contract", () => {
     expect((await response.json()).message).toContain("**Documents:**");
   });
 
-  it("auto-detects input language, uses OpenRouter AI consultant, and falls back to guided FAQ on provider failure", async () => {
-    vi.stubEnv("OPENROUTER_API_KEY", "sk-or-v1-fixture-secret");
-    const fetchSpy = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            model: "google/gemma-4-26b-a4b-it:free",
-            choices: [
-              {
-                message: {
-                  content:
-                    "Dạ chào bạn! Với chương trình Du học nghề Điều dưỡng tại Đức, mình cần chuẩn bị trình độ tiếng Đức tối thiểu B1/B2 trước khi bay nhé. Hiện tại bạn đã học tiếng Đức chưa ạ?",
-                },
-              },
-            ],
-            usage: { prompt_tokens: 120, completion_tokens: 35 },
-          }),
-          { status: 200 }
-        )
-      )
-      .mockRejectedValueOnce(new Error("OpenRouter network timeout"));
+  it("auto-detects input language, uses Workers AI consultant, and falls back to guided FAQ on provider failure", async () => {
+    vi.stubEnv("DMF_AI_PROVIDER", "workers-ai");
+    mocks.run
+      .mockResolvedValueOnce({
+        response:
+          "Dạ chào bạn! Với chương trình Du học nghề Điều dưỡng tại Đức, bạn cần chuẩn bị tiếng Đức.",
+        usage: { prompt_tokens: 120, completion_tokens: 35 },
+      })
+      .mockRejectedValueOnce(new Error("Workers AI timeout"));
 
-    // 1. Privacy / GDPR deletion request still uses deterministic legal notice (0 OpenRouter requests)
     const privacyResponse = await POST(
       request({ message: "Tôi muốn xóa dữ liệu cá nhân", language: "de" })
     );
@@ -249,9 +234,9 @@ describe("Public chat guided-only contract", () => {
       usage: { inputTokens: 0, outputTokens: 0 },
       message: expect.stringContaining("**Dữ liệu cá nhân:**"),
     });
-    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(mocks.run).not.toHaveBeenCalled();
 
-    // 2. Vietnamese question sent while UI language is "de" auto-detects Vietnamese and invokes OpenRouter AI
+    // 2. Vietnamese question sent while UI language is "de" auto-detects Vietnamese and invokes Workers AI
     const aiResponse = await POST(
       request({
         message: "Chào bạn, mình muốn hỏi về du học nghề điều dưỡng tại Đức",
@@ -261,14 +246,13 @@ describe("Public chat guided-only contract", () => {
     expect(aiResponse.status).toBe(200);
     expect(await aiResponse.json()).toMatchObject({
       mode: "ai",
-      provider: "openrouter",
-      model: "google/gemma-4-26b-a4b-it:free",
+      provider: "workers-ai",
+      model: expect.stringMatching(/^@cf\//),
       usage: { inputTokens: 120, outputTokens: 35 },
       message: expect.stringContaining("Du học nghề Điều dưỡng"),
     });
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-    const systemPromptSent = JSON.parse(fetchSpy.mock.calls[0][1]!.body as string).messages[0]
-      .content;
+    expect(mocks.run).toHaveBeenCalledTimes(1);
+    const systemPromptSent = mocks.run.mock.calls[0][1].messages[0].content;
     expect(systemPromptSent).toContain("TIẾNG VIỆT");
 
     // 3. Provider failure falls back cleanly to guided FAQ in the detected language (never 503)

@@ -1,14 +1,12 @@
-import { BLOG_CATALOG } from "../geo/blog-catalog";
+import { getPublishedSitemapPosts } from "@/app/admin/posts/actions";
+import { isNoindexBlogSlug } from "@/lib/blog/seo-taxonomy";
 import { PUBLIC_ROUTES, SITE_URL, siteUrl } from "../site";
 
 export const INDEXNOW_KEY = "d4f81a18ab16a296a59b3c0de2026da1";
 export const INDEXNOW_HOST = new URL(SITE_URL).host;
 export const INDEXNOW_KEY_LOCATION = siteUrl(`/${INDEXNOW_KEY}.txt`);
 
-export const INDEXNOW_ENDPOINTS = [
-  "https://api.indexnow.org/indexnow",
-  "https://www.bing.com/indexnow",
-] as const;
+export const INDEXNOW_ENDPOINTS = ["https://api.indexnow.org/indexnow"] as const;
 
 export const AI_DISCOVERY_PATHS = [
   "/llms.txt",
@@ -24,27 +22,17 @@ export const AI_DISCOVERY_PATHS = [
   "/fuer-arbeitgeber/zeitplan.md",
 ] as const;
 
-/**
- * Builds the complete, deduplicated list of canonical URLs for IndexNow submission,
- * covering all public pages, AI discovery manifests, Markdown mirrors, and all 158 blog posts.
- */
-export function buildIndexNowUrlList(): string[] {
+// Reuse the same published posts and exclusion rules as the public sitemap.
+export async function buildIndexNowUrlList(): Promise<string[]> {
+  const { data, error } = await getPublishedSitemapPosts();
+  if (error || !data) throw new Error("Published pages unavailable");
   const urls = new Set<string>();
-
-  for (const route of PUBLIC_ROUTES) {
-    urls.add(siteUrl(route));
+  for (const route of [...PUBLIC_ROUTES, ...AI_DISCOVERY_PATHS]) urls.add(siteUrl(route));
+  for (const { slug } of data) {
+    if (!slug || slug === "fixture-current" || isNoindexBlogSlug(slug)) continue;
+    urls.add(siteUrl(`/blog/${encodeURIComponent(slug)}`));
   }
-
-  for (const path of AI_DISCOVERY_PATHS) {
-    urls.add(siteUrl(path));
-  }
-
-  for (const post of BLOG_CATALOG) {
-    if (post.slug === "fixture-current") continue;
-    urls.add(siteUrl(`/blog/${encodeURIComponent(post.slug)}`));
-  }
-
-  return Array.from(urls);
+  return [...urls];
 }
 
 export interface IndexNowEndpointResult {
@@ -65,17 +53,18 @@ export interface IndexNowSubmissionSummary {
 }
 
 /**
- * Submits URLs to IndexNow endpoints (api.indexnow.org & www.bing.com/indexnow).
+ * Submit once to the shared IndexNow endpoint from the Worker.
  * HTTP 200 (OK) and HTTP 202 (Accepted - key verification pending) both indicate success.
  */
 export async function submitIndexNowBatch(
   customUrls?: string[],
   fetchImpl: typeof fetch = fetch
 ): Promise<IndexNowSubmissionSummary> {
-  const urlList =
-    customUrls && customUrls.length > 0
-      ? Array.from(new Set(customUrls.filter((u) => u.startsWith(SITE_URL))))
-      : buildIndexNowUrlList();
+  const available = new Set(await buildIndexNowUrlList());
+  const urlList = customUrls === undefined ? [...available] : [...new Set(customUrls)];
+  if (!urlList.length || urlList.some((url) => !available.has(url))) {
+    throw new RangeError("Use only canonical public URLs from this site");
+  }
 
   const payload = {
     host: INDEXNOW_HOST,
@@ -90,6 +79,8 @@ export async function submitIndexNowBatch(
     try {
       const response = await fetchImpl(endpoint, {
         method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(10_000),
         headers: {
           "Content-Type": "application/json; charset=utf-8",
         },
@@ -102,12 +93,12 @@ export async function submitIndexNowBatch(
         ok: accepted,
         statusText: response.statusText || (accepted ? "Accepted" : "Failed"),
       });
-    } catch (error) {
+    } catch {
       results.push({
         endpoint,
         status: 0,
         ok: false,
-        statusText: error instanceof Error ? error.message : "Network error",
+        statusText: "Network error",
       });
     }
   }

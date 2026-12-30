@@ -7,7 +7,6 @@ vi.mock("@/lib/rate-limit", () => ({
   RATE_LIMITS: { CHAT: { limit: 10, windowSeconds: 60 }, API: { limit: 20, windowSeconds: 60 } },
 }));
 
-import { isGrokModelUnavailableError } from "@/lib/ai/grok";
 import { getFallbackChatResponse, shouldUseGuidedCache } from "@/lib/chatbot/fallback";
 import { PRIMARY_CONTACT } from "@/lib/company/contact";
 
@@ -19,17 +18,6 @@ describe("Curated public FAQ and shared model error detection", () => {
     expect(
       getFallbackChatResponse("en", "Delete my personal data from my appointment with Umit")
     ).toMatch(/^\*\*Privacy/);
-  });
-
-  it("detects model unavailable errors reliably", () => {
-    expect(
-      isGrokModelUnavailableError(new Error("Model grok-4-fast-non-reasoning does not exist"))
-    ).toBe(true);
-    expect(isGrokModelUnavailableError(new Error("404 Not Found: model xyz"))).toBe(true);
-    expect(isGrokModelUnavailableError(new Error("HTTP 400 Bad Request"))).toBe(true);
-    expect(isGrokModelUnavailableError({ status: 400 })).toBe(true);
-    expect(isGrokModelUnavailableError({ status: 404 })).toBe(true);
-    expect(isGrokModelUnavailableError(new Error("unauthorized invalid api key"))).toBe(false);
   });
 
   it.each([

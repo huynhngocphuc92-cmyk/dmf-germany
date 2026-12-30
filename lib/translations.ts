@@ -191,10 +191,9 @@ export const TRANSLATIONS = {
             analyticsTitle: "Statistik mit Cloudflare Analytics Engine",
             analyticsText:
               "Für den technischen Betrieb erfassen wir unter anderem Seitengruppe, Antwortzeit und Fehlerstatus. Mit Ihrer Einwilligung zählen wir zusätzlich erfolgreiche Anfragen nach Formularart. Die Statistik enthält keine Formularinhalte. Ihre Auswahl können Sie im Seitenende ändern.",
-            mapsTitle:
-              "Externe Medien (YouTube Nocookie), Karten (OpenStreetMap) & KI-Assistenzsysteme",
+            mapsTitle: "Videos, Karten & KI-Assistenzsysteme",
             mapsText:
-              "Externe Videos werden erst nach Ihrer Einwilligung über YouTube im erweiterten Datenschutzmodus geladen. Interaktive Karten laden Kartenkacheln von OpenStreetMap. Cloudflare Workers AI verarbeitet Texteingaben für den Chat, die Bedarfsanalyse, den Profilvergleich und aktivierte Bewerbungshilfen.",
+              "Die Website spielt Videos aus Cloudflare R2 ab. YouTube wird erst beim Öffnen eines externen Links aufgerufen. Die interaktive Karte wird direkt von unserer Website geladen. Cloudflare Workers AI verarbeitet Texteingaben für den Chat, die interne Gesprächsauswertung, die Bedarfsanalyse, den Profilvergleich und aktivierte Bewerbungshilfen.",
             appointmentTitle: "Terminanfragen und Datenübermittlung",
             appointmentText:
               "Terminanfragen werden im DMF-System gespeichert und per E-Mail an unser Team weitergeleitet. Wir bestätigen den Termin gesondert. Für die Bearbeitung können Daten an unseren Hauptsitz in Vietnam übermittelt werden.",
@@ -1412,9 +1411,9 @@ export const TRANSLATIONS = {
             analyticsTitle: "Cloudflare Analytics Engine statistics",
             analyticsText:
               "Operational metrics include route group, response time and error status. With your consent we also count successful submissions by form type. These metrics exclude form contents. You can change your preferences in the footer.",
-            mapsTitle: "External Media (YouTube Nocookie), Maps (OpenStreetMap) & AI Services",
+            mapsTitle: "Videos, Maps & AI Services",
             mapsText:
-              "External YouTube videos load in enhanced privacy mode after your consent. Interactive maps load tiles from OpenStreetMap. Cloudflare Workers AI processes text for chat, hiring analysis, matching and enabled application assistance.",
+              "The site plays videos from Cloudflare R2. YouTube only opens when you follow an external link. Our website serves the interactive map directly. Cloudflare Workers AI processes text for chat, internal conversation summaries, hiring analysis, matching and enabled application assistance.",
             appointmentTitle: "Appointment requests and data transfers",
             appointmentText:
               "DMF stores appointment requests and notifies the team by email. We confirm the time separately. Processing may involve transferring data to our headquarters in Vietnam.",
@@ -2621,9 +2620,9 @@ export const TRANSLATIONS = {
             analyticsTitle: "Thống kê với Cloudflare Analytics Engine",
             analyticsText:
               "Số liệu vận hành gồm nhóm trang, thời gian phản hồi và trạng thái lỗi. Khi bạn đồng ý, chúng tôi đếm thêm lượt gửi thành công theo loại biểu mẫu. Số liệu này không chứa nội dung biểu mẫu. Bạn có thể thay đổi lựa chọn ở cuối trang.",
-            mapsTitle: "Nội dung ngoài (YouTube Nocookie), Bản đồ (OpenStreetMap) & Hệ thống AI",
+            mapsTitle: "Video, bản đồ & Hệ thống AI",
             mapsText:
-              "Video YouTube chỉ tải ở chế độ bảo mật nâng cao khi bạn đồng ý. Bản đồ tương tác tải dữ liệu từ OpenStreetMap. Cloudflare Workers AI xử lý văn bản cho chatbot, phân tích nhu cầu, đối chiếu hồ sơ và các tính năng hỗ trợ ứng tuyển đã bật.",
+              "Website phát video từ Cloudflare R2. YouTube chỉ mở khi bạn bấm vào liên kết ngoài. Bản đồ tương tác được tải trực tiếp từ website. Cloudflare Workers AI xử lý văn bản cho chatbot, tóm tắt hội thoại nội bộ, phân tích nhu cầu, đối chiếu hồ sơ và các tính năng hỗ trợ ứng tuyển đã bật.",
             appointmentTitle: "Yêu cầu hẹn và chuyển dữ liệu",
             appointmentText:
               "DMF lưu yêu cầu hẹn và thông báo qua email cho đội ngũ phụ trách. Chúng tôi xác nhận thời gian riêng. Dữ liệu có thể được chuyển về trụ sở tại Việt Nam để xử lý.",

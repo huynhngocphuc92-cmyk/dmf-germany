@@ -11,7 +11,7 @@ import {
   contactAutoReplyTemplate,
   profileInquiryAutoReplyTemplate,
 } from "@/lib/email-templates";
-import { mailSender, teamRecipient, telegramConfig } from "@/lib/email/routing";
+import { mailSender, teamRecipient } from "@/lib/email/routing";
 import { getMailTransporter } from "@/lib/email/transporter";
 import { isNotificationDeliveryEnabled } from "@/lib/env/runtime";
 import { escapeHtml, escapeHtmlWithBreaks } from "@/lib/sanitize";
@@ -65,21 +65,8 @@ export async function deliverNotification(job: Job): Promise<DeliveryResult> {
           : "Neue Kontaktanfrage";
   try {
     if (job.channel === "telegram") {
-      const telegram = telegramConfig();
-      if (!telegram) return { status: "skipped", error: "telegram_not_configured" };
-      const response = await fetch(`https://api.telegram.org/bot${telegram.token}/sendMessage`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: AbortSignal.timeout(10000),
-        body: JSON.stringify({
-          chat_id: telegram.chatId,
-          text: `${title}\nEine neue Anfrage wurde gespeichert. Bitte im DMF Admin prüfen.\n${SITE_URL}/admin/requests`,
-        }),
-      });
-      const result = await response.json().catch(() => null);
-      return response.ok && result?.ok === true
-        ? { status: "sent", error: null }
-        : { status: "failed", error: "telegram_rejected" };
+      // Historical entries must never create a second email delivery.
+      return { status: "skipped", error: "telegram_not_configured" };
     }
     const transporter = getMailTransporter();
     const from = mailSender();

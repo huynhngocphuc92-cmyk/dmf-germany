@@ -33,15 +33,11 @@ export async function POST(request: NextRequest) {
       { role: "system", content: buildBlogSystemPrompt(body) },
       { role: "user", content: `Write a blog post about: "${body.topic}"` },
     ];
-    const result = await generateText(
-      messages,
-      {
-        maxTokens: 2500,
-        temperature: 0.4,
-        timeoutMs: 25000,
-      },
-      "blog"
-    );
+    const result = await generateText(messages, {
+      maxTokens: 2500,
+      temperature: 0.4,
+      timeoutMs: 25000,
+    });
     const rawText = result.text;
 
     if (!rawText) {

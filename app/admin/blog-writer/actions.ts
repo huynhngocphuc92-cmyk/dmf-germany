@@ -29,11 +29,11 @@ export async function generateBlogPost(
       { role: "user", content: `Write a blog post about: "${request.topic}"` },
     ];
 
-    const result = await generateText(
-      messages,
-      { maxTokens: 2500, temperature: 0.4, timeoutMs: 28000 },
-      "blog"
-    );
+    const result = await generateText(messages, {
+      maxTokens: 2500,
+      temperature: 0.4,
+      timeoutMs: 28000,
+    });
     const rawText = result.text;
     if (!rawText) return { success: false, error: "No content generated" };
 
@@ -99,11 +99,11 @@ export async function getTopicSuggestions(
     await requireAdmin();
     const systemPrompt = buildTopicSuggestionsPrompt(language, category);
     const messages: TextMessage[] = [{ role: "user", content: systemPrompt }];
-    const result = await generateText(
-      messages,
-      { maxTokens: 900, temperature: 0.5, timeoutMs: 18000 },
-      "blog"
-    );
+    const result = await generateText(messages, {
+      maxTokens: 900,
+      temperature: 0.5,
+      timeoutMs: 18000,
+    });
     const rawText = result.text;
     if (!rawText) return { success: false, error: "No content generated" };
 

@@ -9,12 +9,9 @@ import { checkRateLimit, getClientIp, RATE_LIMITS } from "@/lib/rate-limit";
  * Handles email unsubscribe requests from outreach campaigns.
  * - Persists the unsubscribe in Cloudflare KV (UNSUBSCRIBES_KV), with an in-memory fallback in local dev/tests
  * - Shows a German confirmation page
- * - Also forwards to a webhook (if configured) so the Partner-Suchen
- *   local server can update its database
  */
 
 const UNSUB_PREFIX = "unsub:";
-const WEBHOOK_URL = process.env.UNSUB_WEBHOOK_URL; // Optional: forward to local server
 const memoryUnsubscribes = new Map<string, UnsubEntry>();
 
 interface UnsubEntry {
@@ -85,19 +82,6 @@ async function listUnsubscribes(): Promise<UnsubEntry[]> {
   return values.filter((item): item is UnsubEntry => item !== null);
 }
 
-async function forwardToWebhook(entry: UnsubEntry) {
-  if (!WEBHOOK_URL) return;
-  try {
-    await fetch(WEBHOOK_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(entry),
-    });
-  } catch {
-    // Silently fail — local server might be offline
-  }
-}
-
 const EMAIL_REGEX = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 
 export async function GET(request: NextRequest) {
@@ -137,7 +121,7 @@ export async function GET(request: NextRequest) {
   };
 
   // Log and forward in parallel
-  await Promise.all([logUnsubscribe(entry), forwardToWebhook(entry)]);
+  await logUnsubscribe(entry);
 
   return new NextResponse(
     generateHTML(
@@ -149,7 +133,7 @@ export async function GET(request: NextRequest) {
   );
 }
 
-// Also handle POST (from Mailgun webhook etc.)
+// Also handle POST
 export async function POST(request: NextRequest) {
   try {
     const rate = await checkRateLimit(`unsub:${getClientIp(request)}`, RATE_LIMITS.CONTACT);

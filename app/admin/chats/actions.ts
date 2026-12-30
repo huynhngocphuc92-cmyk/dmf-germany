@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { runWithOpenRouterFallback } from "@/lib/ai/openrouter";
+import { generateText, textProvider } from "@/lib/ai/text";
 import { requireAdmin } from "@/lib/auth/admin";
 import {
   deleteChatSessionById,
@@ -179,9 +179,8 @@ export async function analyzeChatSessionWithAI(
   if (!typedSession) return null;
 
   const fallback = buildFallbackChatAnalysis(typedSession);
-  const apiKey = process.env.OPENROUTER_API_KEY?.trim();
 
-  if (!apiKey || !typedSession.messages || typedSession.messages.length === 0) {
+  if (!textProvider() || !typedSession.messages || typedSession.messages.length === 0) {
     return fallback;
   }
 
@@ -204,16 +203,14 @@ Antworte AUSSCHLIESSLICH als valides JSON-Objekt:
 }`;
 
   try {
-    const { text } = await runWithOpenRouterFallback(
-      apiKey,
+    const { text } = await generateText(
       [
         { role: "system", content: systemPrompt },
         {
           role: "user",
           content: JSON.stringify({
-            leadEmail: typedSession.lead_email,
-            leadCompany: typedSession.lead_company,
-            leadPhone: typedSession.lead_phone,
+            hasContact: Boolean(typedSession.lead_email || typedSession.lead_phone),
+            hasCompany: Boolean(typedSession.lead_company),
             transcript,
           }),
         },

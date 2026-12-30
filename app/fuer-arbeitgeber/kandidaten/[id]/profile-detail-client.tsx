@@ -24,8 +24,8 @@ import type { PublicCandidate } from "@/lib/candidates/public-profile";
 import { useCandidateShortlist } from "@/lib/candidates/shortlist";
 import { categoryLabelsI18n, poolStageLabelsI18n } from "@/app/admin/candidates/types";
 import { useLanguage } from "@/components/providers/LanguageProvider";
-import { useConsent, openConsentSettings } from "@/components/CookieConsent";
-import { getEmbedUrl } from "@/lib/utils/youtube";
+import { candidateVideoSource } from "@/lib/media/candidate-video";
+import { CandidateVideo } from "@/components/candidates/CandidateVideo";
 import { HiringRequestForm } from "@/components/employers/HiringRequestForm";
 import { ShortlistDrawer } from "@/components/candidates/ShortlistDrawer";
 import { Badge } from "@/components/ui/badge";
@@ -34,17 +34,13 @@ import { BLUR_SQUARE } from "@/lib/image-placeholder";
 
 export function ProfileDetailClient({ candidate }: { candidate: PublicCandidate }) {
   const { lang } = useLanguage();
-  const { externalMedia: videoAllowed } = useConsent();
   const { isShortlisted, toggleShortlist } = useCandidateShortlist();
   const [copied, setCopied] = useState(false);
   const [imgError, setImgError] = useState(false);
 
   const code = candidate.display_code || candidate.id.slice(0, 8).toUpperCase();
   const saved = isShortlisted(candidate.id);
-  const isLocalVideo =
-    Boolean(candidate.video_url) &&
-    (candidate.video_url!.startsWith("/") || candidate.video_url!.endsWith(".mp4"));
-  const embedUrl = candidate.video_url && !isLocalVideo ? getEmbedUrl(candidate.video_url) : null;
+  const video = candidateVideoSource(candidate.video_url);
   const categoryLabel = categoryLabelsI18n[candidate.category]?.[lang] || candidate.category;
   const poolStage =
     candidate.pool_stage || (candidate.visa_status ? "in_germany" : "interview_ready");
@@ -385,7 +381,7 @@ export function ProfileDetailClient({ candidate }: { candidate: PublicCandidate 
               )}
 
               {/* Video Self-Intro */}
-              {(isLocalVideo || embedUrl) && (
+              {video && (
                 <div className="pt-2 print:hidden">
                   <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2 mb-3">
                     <Video className="w-5 h-5 text-primary" />
@@ -395,40 +391,7 @@ export function ProfileDetailClient({ candidate }: { candidate: PublicCandidate 
                         ? "Video Self-Introduction (German)"
                         : "Video ứng viên tự giới thiệu bằng tiếng Đức"}
                   </h2>
-                  {isLocalVideo ? (
-                    <div className="relative aspect-video rounded-xl overflow-hidden bg-slate-950 border border-slate-200 shadow-sm">
-                      <video
-                        src={candidate.video_url!}
-                        controls
-                        preload="metadata"
-                        playsInline
-                        className="w-full h-full object-cover"
-                        title={`Vorstellungsvideo Kandidat #${code}`}
-                      />
-                    </div>
-                  ) : !videoAllowed ? (
-                    <button
-                      type="button"
-                      onClick={openConsentSettings}
-                      className="w-full rounded-xl bg-slate-100 border border-slate-200 p-6 text-sm text-slate-700 hover:bg-slate-200/70 transition-colors"
-                    >
-                      {lang === "de"
-                        ? "Video ansehen: Bitte externe Medien in den Datenschutzeinstellungen aktivieren."
-                        : lang === "en"
-                          ? "Watch video: allow external media in privacy settings."
-                          : "Xem video: Vui lòng bật cho phép truyền thông bên ngoài trong cài đặt quyền riêng tư."}
-                    </button>
-                  ) : (
-                    <div className="relative aspect-video rounded-xl overflow-hidden bg-black border border-slate-200 shadow-sm">
-                      <iframe
-                        src={embedUrl!}
-                        className="w-full h-full"
-                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                        allowFullScreen
-                        title={`Video Kandidat #${code}`}
-                      />
-                    </div>
-                  )}
+                  <CandidateVideo source={video} code={code} />
                 </div>
               )}
             </div>
