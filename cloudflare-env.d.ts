@@ -6,6 +6,7 @@ interface __BaseEnv_CloudflareEnv {
 	DMF_PRIVATE_MEDIA: R2Bucket;
 	NEXT_INC_CACHE_R2_BUCKET: R2Bucket;
 	DMF_DB: D1Database;
+	CF_VERSION_METADATA: WorkerVersionMetadata;
 	DMF_EMAIL: SendEmail;
 	DMF_TALENTS_ANALYTICS: AnalyticsEngineDataset;
 	DMF_RL_CHAT: RateLimit;

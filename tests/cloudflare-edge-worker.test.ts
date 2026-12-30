@@ -1,3 +1,4 @@
+import { invalidateEdgeCachePaths as invalidatePublishedPaths } from "@/lib/cloudflare/invalidate";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   classifyRouteGroup,
@@ -7,6 +8,10 @@ import {
   invalidateEdgeCachePaths,
   type EdgeWorkerEnv,
 } from "@/lib/cloudflare/edge-worker";
+
+vi.mock("@/lib/cloudflare/services", () => ({
+  workerBindings: () => ({ CF_VERSION_METADATA: { id: "new" } }),
+}));
 
 function makeMemoryCache() {
   const store = new Map<string, Response>();
@@ -202,6 +207,39 @@ describe("Cloudflare Edge Worker Policy & Handlers", () => {
 
     await invalidateEdgeCachePaths(["/blog"]);
     expect(store.size).toBe(0);
+  });
+
+  it("isolates public documents by Worker version and invalidates only that release", async () => {
+    const { cache, store } = makeMemoryCache();
+    Object.defineProperty(globalThis, "caches", {
+      value: { default: cache },
+      configurable: true,
+      writable: true,
+    });
+    const pending: Promise<unknown>[] = [];
+    const ctx = { waitUntil: (p: Promise<unknown>) => void pending.push(p) };
+    const paths = ["/datenschutz", "/blog", "/sitemap.xml", "/index.md", "/api/mcp"];
+    const read = async (id: string, path: string, body: string) => {
+      const result = await handleEdgeFetch(
+        new Request("https://www.dmf-talents.de" + path),
+        { CF_VERSION_METADATA: { id } },
+        ctx,
+        async () => new Response(body)
+      );
+      await Promise.all(pending);
+      return result.text();
+    };
+    for (const path of paths) {
+      expect(await read("old", path, "before")).toBe("before");
+      expect(await read("new", path, "after")).toBe("after");
+      expect(await read("new", path, "ignored")).toBe("after");
+    }
+    await invalidatePublishedPaths(paths);
+    expect(store.size).toBe(paths.length);
+    for (const path of paths) {
+      expect(await read("old", path, "ignored")).toBe("before");
+      expect(await read("new", path, "updated")).toBe("updated");
+    }
   });
 
   it("never stores responses containing Set-Cookie or non-200 status codes", async () => {

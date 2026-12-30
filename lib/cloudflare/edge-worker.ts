@@ -22,6 +22,7 @@ export interface EdgeServiceFetcher {
 }
 
 export interface EdgeWorkerEnv {
+  CF_VERSION_METADATA?: { id: string };
   DMF_OPS_TOKEN?: string;
   WORKER_SELF_REFERENCE?: EdgeServiceFetcher;
   DMF_TALENTS_ANALYTICS?: EdgeAnalyticsEngineBinding;
@@ -137,7 +138,19 @@ function isStaticPublicPath(pathname: string): boolean {
   return STATIC_PUBLIC_PREFIXES.some((prefix) => pathname.startsWith(prefix));
 }
 
-export function getEdgeCachePolicy(request: Request, url: URL): EdgeCachePolicy | null {
+// Public documents can reference JS chunks, actions and CSP specific to a release.
+// Image variants have their own immutable keys and can be reused across deployments.
+function documentCacheRoot(origin: string, versionId?: string) {
+  return versionId
+    ? `${origin}/__edge_cache/v3/${encodeURIComponent(versionId)}`
+    : `${origin}/__edge_cache/v2`;
+}
+
+export function getEdgeCachePolicy(
+  request: Request,
+  url: URL,
+  versionId?: string
+): EdgeCachePolicy | null {
   if (request.method !== "GET" && request.method !== "HEAD") {
     return null;
   }
@@ -182,9 +195,10 @@ export function getEdgeCachePolicy(request: Request, url: URL): EdgeCachePolicy 
     return null;
   }
 
+  const root = documentCacheRoot(url.origin, versionId);
   if (isDirectMarkdown) {
     return {
-      cacheKeyUrl: `${url.origin}/__edge_cache/v2/md${pathname}`,
+      cacheKeyUrl: `${root}/md${pathname}`,
       ttlSeconds: 3600,
       browserCacheControl: "public, max-age=300, s-maxage=3600",
       isImage: false,
@@ -195,7 +209,7 @@ export function getEdgeCachePolicy(request: Request, url: URL): EdgeCachePolicy 
 
   if (pathname === "/api/mcp") {
     return {
-      cacheKeyUrl: `${url.origin}/__edge_cache/v2/mcp${pathname}`,
+      cacheKeyUrl: `${root}/mcp${pathname}`,
       ttlSeconds: 3600,
       browserCacheControl: "public, max-age=300, s-maxage=3600",
       isImage: false,
@@ -206,7 +220,7 @@ export function getEdgeCachePolicy(request: Request, url: URL): EdgeCachePolicy 
 
   if (pathname === "/robots.txt") {
     return {
-      cacheKeyUrl: `${url.origin}/__edge_cache/v2/meta${pathname}`,
+      cacheKeyUrl: `${root}/meta${pathname}`,
       ttlSeconds: 3600,
       browserCacheControl: "public, max-age=300, s-maxage=3600",
       isImage: false,
@@ -217,7 +231,7 @@ export function getEdgeCachePolicy(request: Request, url: URL): EdgeCachePolicy 
 
   if (pathname === "/sitemap.xml") {
     return {
-      cacheKeyUrl: `${url.origin}/__edge_cache/v2/meta${pathname}`,
+      cacheKeyUrl: `${root}/meta${pathname}`,
       ttlSeconds: 600,
       browserCacheControl: "public, max-age=300, s-maxage=600",
       isImage: false,
@@ -228,7 +242,7 @@ export function getEdgeCachePolicy(request: Request, url: URL): EdgeCachePolicy 
 
   if (pathname === "/") {
     return {
-      cacheKeyUrl: `${url.origin}/__edge_cache/v2/html${pathname}`,
+      cacheKeyUrl: `${root}/html${pathname}`,
       ttlSeconds: 60,
       browserCacheControl: "public, max-age=0, must-revalidate",
       isImage: false,
@@ -239,7 +253,7 @@ export function getEdgeCachePolicy(request: Request, url: URL): EdgeCachePolicy 
 
   if (pathname === "/blog" || pathname.startsWith("/blog/")) {
     return {
-      cacheKeyUrl: `${url.origin}/__edge_cache/v2/html${pathname}`,
+      cacheKeyUrl: `${root}/html${pathname}`,
       ttlSeconds: 300,
       browserCacheControl: "public, max-age=0, must-revalidate",
       isImage: false,
@@ -250,7 +264,7 @@ export function getEdgeCachePolicy(request: Request, url: URL): EdgeCachePolicy 
 
   if (isStaticPublicPath(pathname)) {
     return {
-      cacheKeyUrl: `${url.origin}/__edge_cache/v2/html${pathname}`,
+      cacheKeyUrl: `${root}/html${pathname}`,
       ttlSeconds: 3600,
       browserCacheControl: "public, max-age=0, must-revalidate",
       isImage: false,
@@ -345,7 +359,7 @@ function getDefaultCache(): Cache | undefined {
 
 export async function invalidateEdgeCachePaths(
   paths: string[],
-  origin = "https://www.dmf-talents.de"
+  { origin = "https://www.dmf-talents.de", versionId }: { origin?: string; versionId?: string } = {}
 ): Promise<void> {
   const cache = getDefaultCache();
   if (!cache || paths.length === 0) return;
@@ -362,7 +376,7 @@ export async function invalidateEdgeCachePaths(
             : normalizedPath === "/api/mcp"
               ? "mcp"
               : "html";
-      const keyUrl = `${baseOrigin}/__edge_cache/v2/${variant}${normalizedPath}`;
+      const keyUrl = `${documentCacheRoot(baseOrigin, versionId)}/${variant}${normalizedPath}`;
       try {
         await cache.delete(new Request(keyUrl, { method: "GET" }));
       } catch {
@@ -423,7 +437,7 @@ export async function handleEdgeFetch(
       });
     }
   }
-  const policy = getEdgeCachePolicy(request, url);
+  const policy = getEdgeCachePolicy(request, url, env.CF_VERSION_METADATA?.id);
   const routeGroup = policy?.routeGroup ?? classifyRouteGroup(url.pathname);
   const cache = policy ? getDefaultCache() : undefined;
   const cacheKey = policy ? new Request(policy.cacheKeyUrl, { method: "GET" }) : null;

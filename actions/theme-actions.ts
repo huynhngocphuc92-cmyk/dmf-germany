@@ -4,7 +4,7 @@ import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { revalidatePath } from "next/cache";
 import { cache } from "react";
 import { requireAdmin } from "@/lib/auth/admin";
-import { invalidateEdgeCachePaths } from "@/lib/cloudflare/edge-worker";
+import { invalidateEdgeCachePaths } from "@/lib/cloudflare/invalidate";
 import { PRIMARY_CONTACT } from "@/lib/company/contact";
 import { getD1, nowIso, requireD1 } from "@/lib/db/d1";
 import { deleteAdminImage, uploadAdminImage } from "@/lib/media/admin-images";

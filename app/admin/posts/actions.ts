@@ -9,7 +9,7 @@ import {
   mergeWithCompiledPosts,
 } from "@/lib/blog/compiled-posts";
 import { classifyBlogPost, isNoindexBlogSlug } from "@/lib/blog/seo-taxonomy";
-import { invalidateEdgeCachePaths } from "@/lib/cloudflare/edge-worker";
+import { invalidateEdgeCachePaths } from "@/lib/cloudflare/invalidate";
 import {
   createAdminPost,
   deleteAdminPost,
