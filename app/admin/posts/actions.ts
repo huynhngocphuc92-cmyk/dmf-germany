@@ -1,4 +1,5 @@
 "use server";
+import { uploadAdminImage, deleteAdminImage } from "@/lib/media/admin-images";
 
 import { postFormSchema } from "@/lib/validations/schemas";
 import { revalidatePath } from "next/cache";
@@ -315,14 +316,6 @@ export async function deletePost(id: string): Promise<{ error: string | null }> 
       .eq("id", id)
       .single();
 
-    // Delete cover image from storage if exists
-    if (post?.cover_image) {
-      const imagePath = post.cover_image.split("/").pop();
-      if (imagePath) {
-        await supabase.storage.from("images").remove([imagePath]);
-      }
-    }
-
     const { error } = await supabase.from("posts").delete().eq("id", id);
 
     if (error) {
@@ -330,6 +323,10 @@ export async function deletePost(id: string): Promise<{ error: string | null }> 
       return { error: error.message };
     }
 
+    if (post?.cover_image)
+      await deleteAdminImage(supabase, "covers", post.cover_image).catch(() =>
+        console.error("[Media] covers cleanup failed")
+      );
     revalidatePath("/admin/posts");
     revalidatePath("/blog", "layout");
     revalidatePath("/sitemap.xml");
@@ -364,24 +361,8 @@ export async function uploadCoverImage(
       return { url: null, error: "No file provided" };
     }
 
-    // Generate unique filename
-    const fileExt = file.name.split(".").pop();
-    const fileName = `${Date.now()}-${Math.random().toString(36).substring(2)}.${fileExt}`;
-
-    const { error: uploadError } = await supabase.storage.from("images").upload(fileName, file, {
-      cacheControl: "3600",
-      upsert: false,
-    });
-
-    if (uploadError) {
-      console.error("Error uploading image:", uploadError);
-      return { url: null, error: uploadError.message };
-    }
-
-    // Get public URL
-    const { data: urlData } = supabase.storage.from("images").getPublicUrl(fileName);
-
-    return { url: urlData.publicUrl, error: null };
+    const url = await uploadAdminImage(supabase, "covers", file);
+    return { error: null, url };
   } catch (err) {
     console.error("Error in uploadCoverImage:", err);
     return { url: null, error: "Failed to upload image" };
@@ -392,20 +373,8 @@ export async function deleteCoverImage(url: string): Promise<{ error: string | n
   try {
     const supabase = await createClient();
 
-    // Extract filename from URL
-    const fileName = url.split("/").pop();
-    if (!fileName) {
-      return { error: "Invalid image URL" };
-    }
-
-    const { error } = await supabase.storage.from("images").remove([fileName]);
-
-    if (error) {
-      console.error("Error deleting image:", error);
-      return { error: error.message };
-    }
-
-    return { error: null };
+    const removed = await deleteAdminImage(supabase, "covers", url);
+    return { error: removed ? null : "Invalid image URL" };
   } catch (err) {
     console.error("Error in deleteCoverImage:", err);
     return { error: "Failed to delete image" };

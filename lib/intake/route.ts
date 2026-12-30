@@ -164,7 +164,16 @@ export async function acceptIntake(
         requestId: id,
         message: "Ihre Anfrage wurde gespeichert. Unser Team meldet sich bei Ihnen.",
       },
-      { headers: responseHeaders }
+      {
+        headers:
+          !data.duplicate && request.headers.get("X-DMF-Analytics") === "1"
+            ? {
+                ...responseHeaders,
+                "X-DMF-Conversion":
+                  route === "contact" && payload.sourcePath === "/termin" ? "appointment" : route,
+              }
+            : responseHeaders,
+      }
     );
   } catch (error) {
     if (error instanceof InvalidBody)

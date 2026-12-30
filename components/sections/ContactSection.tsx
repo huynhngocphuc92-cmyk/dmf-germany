@@ -1,6 +1,6 @@
 "use client";
+import { hasAnalyticsConsent } from "@/components/CookieConsent";
 
-import { trackEvent } from "@/components/analytics/GoogleAnalytics";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import {
   isTurnstileEnabled,
@@ -19,16 +19,49 @@ import { Globe, Loader2, Mail, MapPin, Phone, Send, ShieldCheck } from "lucide-r
 import Link from "next/link";
 import { useRef, useState, type FormEvent } from "react";
 
+const appointmentText = {
+  de: {
+    title: "Beratungstermin anfragen",
+    sms: "SMS schreiben",
+    call: "Umit Elezov direkt anrufen",
+    label: "Wunschtermin und Anliegen *",
+    hint: "Wann passt es Ihnen? Bitte nennen Sie Datum, Uhrzeit und Zeitzone.",
+    send: "Terminanfrage senden",
+    success: "Ihre Anfrage wurde gespeichert. Wir melden uns zur Terminbestätigung.",
+  },
+  en: {
+    title: "Request a consultation",
+    sms: "Send a text message",
+    call: "Call Umit Elezov directly",
+    label: "Preferred time and topic *",
+    hint: "Please include a date, time and time zone.",
+    send: "Request a consultation",
+    success: "Your request has been saved. We’ll contact you to confirm a time.",
+  },
+  vn: {
+    title: "Yêu cầu lịch tư vấn",
+    sms: "Nhắn SMS",
+    call: "Gọi trực tiếp cho Umit Elezov",
+    label: "Thời gian mong muốn và nội dung tư vấn *",
+    hint: "Vui lòng ghi ngày, giờ và múi giờ.",
+    send: "Gửi yêu cầu hẹn",
+    success: "Đã lưu yêu cầu. Chúng tôi sẽ liên hệ để xác nhận lịch hẹn.",
+  },
+};
+
 interface ContactSectionProps {
+  appointment?: boolean;
   repDeImg?: string | null;
   repVnImg?: string | null;
 }
 
 export default function ContactSection({
+  appointment = false,
   repDeImg = "/images/home/umit-elezov.jpg",
   repVnImg = "/images/home/achim-betticher.jpg",
 }: ContactSectionProps = {}) {
   const { lang, t } = useLanguage();
+  const booking = appointment ? appointmentText[lang] : null;
   const { forPayload: submissionKey, reset: resetSubmissionKey } = useSubmissionKey();
   const [isSuccess, setIsSuccess] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -43,7 +76,7 @@ export default function ContactSection({
     const form = event.currentTarget;
     if (submitting.current || !form.reportValidity()) return;
     if (isTurnstileEnabled && !turnstileToken) return;
-    const data = readContactForm(new FormData(form));
+    const data = readContactForm(new FormData(form), appointment);
     if (data.bot_check) return;
 
     submitting.current = true;
@@ -58,14 +91,14 @@ export default function ContactSection({
         return;
       }
       try {
-        const result = await submitContactForm(
+        await submitContactForm(
           data,
           submissionKey(data),
-          turnstileToken || undefined
+          turnstileToken || undefined,
+          hasAnalyticsConsent()
         );
         setIsSuccess(true);
         form.reset();
-        if (!result.duplicate) trackEvent("generate_lead", { form: "contact" });
       } finally {
         turnstileRef.current?.reset();
         setTurnstileToken("");
@@ -92,14 +125,40 @@ export default function ContactSection({
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-12 max-w-6xl mx-auto">
           {/* LEFT COLUMN: THE FORM (Span 2) */}
           <div className="lg:col-span-2 bg-white rounded-2xl shadow-sm border border-slate-100 p-8">
-            <h2 className="text-3xl font-bold mb-6 text-slate-900">{t.contact.title}</h2>
+            {booking ? (
+              <div className="mb-6">
+                <h1 className="text-3xl font-bold mb-3 text-slate-900">{booking.title}</h1>
+                <a
+                  className="text-blue-700 font-semibold underline"
+                  href={GERMANY_CONTACT.phoneHref}
+                >
+                  {booking.call} · {GERMANY_CONTACT.phone}
+                </a>
+                <a
+                  className="mt-2 block w-fit text-blue-700 font-semibold underline"
+                  href={GERMANY_CONTACT.phoneHref.replace("tel:", "sms:")}
+                >
+                  {booking.sms}
+                </a>
+              </div>
+            ) : (
+              <div className="mb-6">
+                <h2 className="text-3xl font-bold text-slate-900">{t.contact.title}</h2>
+                <Link
+                  href="/termin"
+                  className="mt-2 inline-block text-blue-700 font-semibold underline"
+                >
+                  {appointmentText[lang].title}
+                </Link>
+              </div>
+            )}
 
             {isSuccess ? (
               <div className="bg-emerald-50 text-emerald-700 p-8 rounded-xl text-center">
                 <h3 className="text-2xl font-bold mb-2">
                   {lang === "de" ? "Vielen Dank!" : lang === "en" ? "Thank you!" : "Xin cảm ơn!"}
                 </h3>
-                <p>{t.contact.success_message}</p>
+                <p>{booking?.success ?? t.contact.success_message}</p>
                 <button
                   onClick={() => {
                     resetSubmissionKey();
@@ -187,17 +246,17 @@ export default function ContactSection({
                 {/* Message */}
                 <div className="space-y-2">
                   <label htmlFor="contact-message" className="text-sm font-bold text-slate-700">
-                    {t.contact.label_message}
+                    {booking?.label ?? t.contact.label_message}
                   </label>
                   <textarea
                     id="contact-message"
                     name="message"
-                    maxLength={10000}
+                    maxLength={appointment ? 9950 : 10000}
                     required
-                    minLength={10}
+                    minLength={appointment ? 3 : 10}
                     rows={5}
                     className="w-full p-4 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white transition-all outline-none focus:ring-2 focus:ring-blue-500"
-                    placeholder={t.contact.placeholder_message}
+                    placeholder={booking?.hint ?? t.contact.placeholder_message}
                   />
                 </div>
 
@@ -280,7 +339,7 @@ export default function ContactSection({
                   ) : (
                     <Send className="mr-2" size={18} />
                   )}
-                  {t.contact.btn_send}
+                  {booking?.send ?? t.contact.btn_send}
                 </button>
 
                 {/* Trust Badges */}

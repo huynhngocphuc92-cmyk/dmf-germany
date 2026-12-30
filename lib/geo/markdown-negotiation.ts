@@ -519,7 +519,7 @@ const STATIC_PAGE_MARKDOWN: Record<string, () => string> = {
       "## 2. Grundsätze der Datenverarbeitung (GDPR / DSGVO Compliance)",
       "- **Zweckbindung & Rechtsgrundlage:** Verarbeitung von B2B-Anfragen und Bewerberdaten gemäß Art. 6 Abs. 1 lit. b und lit. f DSGVO sowie ausdrücklicher Einwilligung (Art. 6 Abs. 1 lit. a DSGVO).",
       "- **Kandidatendatenschutz:** Öffentliche Profile sind streng anonymisiert (keine Klarnamen, privaten Kontaktdaten oder Geburtsdaten im öffentlichen HTML/JSON). Vollständige Dossiers werden ausschließlich nach geprüfter Arbeitgeberfreigabe im geschützten Datenraum bereitgestellt.",
-      "- **Cookies & Analyse:** Google Analytics 4 wird erst nach expliziter Cookie-Einwilligung (Opt-In) geladen. Technisch notwendige Sitzungs- und Sicherheitsfunktionen (Rate-Limiting, CSRF/Session-Schutz) arbeiten datensparsam.",
+      "- **Cookies & Analyse:** Erfolgreiche Anfragen werden nur mit Einwilligung als Statistik in Cloudflare Analytics Engine erfasst. Technisch notwendige Sitzungs- und Sicherheitsfunktionen (Rate-Limiting, CSRF/Session-Schutz) arbeiten datensparsam.",
       "- **Betroffenenrechte:** Auskunft (Art. 15 DSGVO), Berichtigung (Art. 16 DSGVO), Löschung (Art. 17 DSGVO), Einschränkung (Art. 18 DSGVO), Datenübertragbarkeit (Art. 20 DSGVO) und Widerspruch (Art. 21 DSGVO).",
       "",
       footerMarkdownBlock(),

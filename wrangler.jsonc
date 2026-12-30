@@ -64,6 +64,8 @@
     "directory": ".open-next/assets",
     "binding": "ASSETS"
   },
+  "ai": { "binding": "AI" },
+  "send_email": [{ "name": "DMF_EMAIL", "allowed_sender_addresses": ["contact@dmf-talents.de"] }],
   "images": {
     "binding": "IMAGES"
   },
@@ -74,6 +76,7 @@
     }
   ],
   "r2_buckets": [
+    { "binding": "DMF_PUBLIC_MEDIA", "bucket_name": "dmf-talents-media" },
     {
       "binding": "NEXT_INC_CACHE_R2_BUCKET",
       "bucket_name": "dmf-talents-next-cache"
@@ -105,27 +108,17 @@
   ],
   "vars": {
     "APP_ENV": "production",
+    "DMF_AI_PROVIDER": "workers-ai",
+    "DMF_MAIL_PROVIDER": "cloudflare",
+    "DMF_UPLOAD_PROVIDER": "r2",
     "NEXT_PUBLIC_SITE_URL": "https://www.dmf-talents.de",
     "NEXT_PUBLIC_DEBUG_MODE": "false",
-    "NEXT_PUBLIC_SENTRY_ENABLE_REPLAY": "false",
     "NOTIFICATION_DELIVERY": "enabled",
-    "SMTP_HOST": "smtp.resend.com",
-    "SMTP_PORT": "465",
-    "SMTP_USER": "resend",
     "SMTP_FROM": "contact@dmf-talents.de",
     "CONTACT_EMAIL": "contact@dmf-talents.de",
-    "OPENROUTER_PRIMARY_MODEL": "deepseek/deepseek-v4.1-flash-1017",
-    "OPENROUTER_FREE_FALLBACK_MODEL": "google/gemma-4-26b-a4b-it:free",
-    "OPENROUTER_PAID_BACKUP_MODEL": "google/gemma-4-26b-a4b-it",
-    "GEMINI_MODEL": "gemini-3.1-flash-lite-preview",
     "NEXT_PUBLIC_SUPABASE_URL": "https://iihprcuhmilmymlbktpy.supabase.co",
     "NEXT_PUBLIC_SUPABASE_ANON_KEY": "sb_publishable_xYIoiJIgepiCQDa2d4tOjw_5voIT82e",
-    "NEXT_PUBLIC_GA_ID": "G-0P6ECEDSWG",
-    "SENTRY_ORG": "dmf-ys",
-    "SENTRY_PROJECT": "dmf-germany",
     "CF_ACCOUNT_ID": "cd2355b1655a8bf991ab9faaa0d14d5f",
-    "CF_AI_GATEWAY_ACCOUNT_ID": "cd2355b1655a8bf991ab9faaa0d14d5f",
-    "CF_AI_GATEWAY_ID": "dmf-ai-gateway",
     "NEXT_PUBLIC_MEDIA_BASE_URL": "https://media.dmf-talents.de",
     "NEXT_PUBLIC_TURNSTILE_SITE_KEY": "0x4AAAAAAGJ1Ao5DQXrcFM7U",
     "TURNSTILE_HOSTNAMES": "www.dmf-talents.de,dmf-talents.de"

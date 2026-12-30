@@ -1,4 +1,4 @@
-import { SITE_URL } from "@/lib/site";
+import { APPOINTMENT_URL, SITE_URL } from "@/lib/site";
 import { PRIMARY_CONTACT } from "@/lib/company/contact";
 import type { SupportedChatLanguage } from "@/lib/chatbot/fallback";
 
@@ -368,7 +368,7 @@ ${buildKnowledgeContext()}
 - Chương trình Lao động thời vụ (Saisonarbeit): Hỗ trợ nhân sự ngắn hạn ngành Nông nghiệp, Nhà hàng – Khách sạn. Link: ${SITE_URL}/services/seasonal
 - Chương trình Du học Đại học (Studium): Tiếng Đức học thuật, luyện thi TestAS và định hướng hồ sơ đại học/dự bị đại học tại Đức. Link: ${SITE_URL}/ueber-uns/studium
 - Dành cho Doanh nghiệp tại Đức tuyển dụng: ${SITE_URL}/fuer-arbeitgeber/personalbedarf
-- Liên hệ & Đặt lịch: Form liên hệ tại ${SITE_URL}/#contact | Đặt lịch hẹn trực tiếp: https://calendly.com/contact-dmf/30min | Email: ${PRIMARY_CONTACT.email}
+- Liên hệ & Đặt lịch: Form liên hệ tại ${SITE_URL}/#contact | Gửi yêu cầu hẹn với Umit Elezov: ${APPOINTMENT_URL} (chờ DMF xác nhận, không tự xác nhận lịch) | Email: ${PRIMARY_CONTACT.email}
 
 NGUYÊN TẮC AN TOÀN & CHÍNH XÁC:
 - Không tự bịa mức học phí/chi phí con số cụ thể hay cam kết thời gian đậu visa cố định (vì chi phí và lộ trình phụ thuộc vào từng hồ sơ và chương trình cụ thể).

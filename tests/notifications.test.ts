@@ -148,3 +148,36 @@ it("does not consume queued jobs when a local delivery runner is disabled", asyn
   await expect(dispatchNotificationBatch()).rejects.toThrow("Notification worker disabled");
   expect(mocks.rpc).not.toHaveBeenCalled();
 });
+
+it("routes appointment requests to the team and sends a receipt without a second booking link", async () => {
+  const payload = { ...job.payload, sourcePath: "/termin" };
+  mocks.send
+    .mockResolvedValueOnce({ accepted: ["admin@example.invalid"] })
+    .mockResolvedValueOnce({ accepted: [payload.email] });
+  expect((await deliverNotification({ ...job, payload })).status).toBe("sent");
+  expect(mocks.send.mock.calls[0][0]).toMatchObject({
+    subject: "Terminanfrage für Umit Elezov",
+    to: { address: "admin@example.invalid" },
+    replyTo: { address: payload.email },
+  });
+  expect((await deliverNotification({ ...job, payload, channel: "auto_reply" })).status).toBe(
+    "sent"
+  );
+  const receipt = mocks.send.mock.calls[1][0];
+  expect(receipt.to.address).toBe(payload.email);
+  expect(receipt.html).toContain("erst nach unserer Bestätigung");
+  expect(receipt.html).not.toMatch(/calendly|\/termin|<img src=x/i);
+});
+
+it("uses a dedicated inbox only for appointment notifications when configured", async () => {
+  vi.stubEnv("APPOINTMENT_EMAIL", "appointments@example.invalid");
+  mocks.send
+    .mockResolvedValueOnce({ accepted: ["appointments@example.invalid"] })
+    .mockResolvedValueOnce({ accepted: ["admin@example.invalid"] });
+  await deliverNotification({ ...job, payload: { ...job.payload, sourcePath: "/termin" } });
+  await deliverNotification(job);
+  expect(mocks.send.mock.calls.map(([mail]) => mail.to.address)).toEqual([
+    "appointments@example.invalid",
+    "admin@example.invalid",
+  ]);
+});

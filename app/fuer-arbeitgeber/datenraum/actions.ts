@@ -6,6 +6,7 @@ import { getPublicCandidates } from "@/lib/supabase/candidates";
 import { mergeWithDmfPoolCandidates } from "@/lib/candidates/dmf-pool-data";
 import type { PublicCandidate } from "@/lib/candidates/public-profile";
 import { createIntakeClient } from "@/lib/supabase/intake";
+import { mailSender, teamRecipient, telegramConfig } from "@/lib/email/routing";
 import { getMailTransporter } from "@/lib/email/transporter";
 import { isNotificationDeliveryEnabled } from "@/lib/env/runtime";
 import { escapeHtml } from "@/lib/sanitize";
@@ -466,27 +467,22 @@ async function notifyAdminEmployerDataRoomAction(
   const title = `Arbeitgeber-Datenraum: ${actionLabelDe} (#${item.candidateCode})`;
   const adminUrl = `${SITE_URL}/admin/requests`;
 
-  const token = process.env.TELEGRAM_BOT_TOKEN;
-  const chatId = process.env.TELEGRAM_CHAT_ID;
-  if (token && chatId) {
-    await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+  const telegram = telegramConfig();
+  if (telegram) {
+    await fetch(`https://api.telegram.org/bot${telegram.token}/sendMessage`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal: AbortSignal.timeout(8000),
       body: JSON.stringify({
-        chat_id: chatId,
+        chat_id: telegram.chatId,
         text: `${title}\nFirma: ${employer.companyName} (${employer.contactPerson})\nE-Mail: ${employer.email}\nKandidat: #${item.candidateCode} (${item.profession})\nTerminwunsch: ${item.preferredSlotDe}\n${adminUrl}`,
       }),
     }).catch(() => null);
   }
 
   const transporter = getMailTransporter();
-  const smtpUser = process.env.SMTP_USER?.trim();
-  const from =
-    process.env.SMTP_FROM?.trim() ||
-    (smtpUser?.includes("@") ? smtpUser : process.env.CONTACT_EMAIL?.trim()) ||
-    smtpUser;
-  const recipient = process.env.CONTACT_EMAIL?.trim();
+  const from = mailSender();
+  const recipient = teamRecipient(true);
 
   if (transporter && from && recipient) {
     const html = `
@@ -509,6 +505,6 @@ async function notifyAdminEmployerDataRoomAction(
         subject: title,
         html,
       })
-      .catch(() => null);
+      .catch(() => console.error("[Notifications] employer email failed"));
   }
 }

@@ -155,7 +155,7 @@ export function getEdgeCachePolicy(request: Request, url: URL): EdgeCachePolicy 
   if (pathname === "/_next/image") {
     const format = getImageFormatBucket(request.headers.get("accept"));
     return {
-      cacheKeyUrl: `${url.origin}/__edge_cache/v1/img/${format}${pathname}${url.search}`,
+      cacheKeyUrl: `${url.origin}/__edge_cache/v2/img/${format}${pathname}${url.search}`,
       ttlSeconds: 2592000,
       browserCacheControl: "public, max-age=2592000, s-maxage=31536000, immutable",
       isImage: true,
@@ -184,7 +184,7 @@ export function getEdgeCachePolicy(request: Request, url: URL): EdgeCachePolicy 
 
   if (isDirectMarkdown) {
     return {
-      cacheKeyUrl: `${url.origin}/__edge_cache/v1/md${pathname}`,
+      cacheKeyUrl: `${url.origin}/__edge_cache/v2/md${pathname}`,
       ttlSeconds: 3600,
       browserCacheControl: "public, max-age=300, s-maxage=3600",
       isImage: false,
@@ -195,7 +195,7 @@ export function getEdgeCachePolicy(request: Request, url: URL): EdgeCachePolicy 
 
   if (pathname === "/api/mcp") {
     return {
-      cacheKeyUrl: `${url.origin}/__edge_cache/v1/mcp${pathname}`,
+      cacheKeyUrl: `${url.origin}/__edge_cache/v2/mcp${pathname}`,
       ttlSeconds: 3600,
       browserCacheControl: "public, max-age=300, s-maxage=3600",
       isImage: false,
@@ -206,7 +206,7 @@ export function getEdgeCachePolicy(request: Request, url: URL): EdgeCachePolicy 
 
   if (pathname === "/robots.txt") {
     return {
-      cacheKeyUrl: `${url.origin}/__edge_cache/v1/meta${pathname}`,
+      cacheKeyUrl: `${url.origin}/__edge_cache/v2/meta${pathname}`,
       ttlSeconds: 3600,
       browserCacheControl: "public, max-age=300, s-maxage=3600",
       isImage: false,
@@ -217,7 +217,7 @@ export function getEdgeCachePolicy(request: Request, url: URL): EdgeCachePolicy 
 
   if (pathname === "/sitemap.xml") {
     return {
-      cacheKeyUrl: `${url.origin}/__edge_cache/v1/meta${pathname}`,
+      cacheKeyUrl: `${url.origin}/__edge_cache/v2/meta${pathname}`,
       ttlSeconds: 600,
       browserCacheControl: "public, max-age=300, s-maxage=600",
       isImage: false,
@@ -228,7 +228,7 @@ export function getEdgeCachePolicy(request: Request, url: URL): EdgeCachePolicy 
 
   if (pathname === "/") {
     return {
-      cacheKeyUrl: `${url.origin}/__edge_cache/v1/html${pathname}`,
+      cacheKeyUrl: `${url.origin}/__edge_cache/v2/html${pathname}`,
       ttlSeconds: 60,
       browserCacheControl: "public, max-age=0, must-revalidate",
       isImage: false,
@@ -239,7 +239,7 @@ export function getEdgeCachePolicy(request: Request, url: URL): EdgeCachePolicy 
 
   if (pathname === "/blog" || pathname.startsWith("/blog/")) {
     return {
-      cacheKeyUrl: `${url.origin}/__edge_cache/v1/html${pathname}`,
+      cacheKeyUrl: `${url.origin}/__edge_cache/v2/html${pathname}`,
       ttlSeconds: 300,
       browserCacheControl: "public, max-age=0, must-revalidate",
       isImage: false,
@@ -250,7 +250,7 @@ export function getEdgeCachePolicy(request: Request, url: URL): EdgeCachePolicy 
 
   if (isStaticPublicPath(pathname)) {
     return {
-      cacheKeyUrl: `${url.origin}/__edge_cache/v1/html${pathname}`,
+      cacheKeyUrl: `${url.origin}/__edge_cache/v2/html${pathname}`,
       ttlSeconds: 3600,
       browserCacheControl: "public, max-age=0, must-revalidate",
       isImage: false,
@@ -312,15 +312,24 @@ export function recordEdgeTelemetry(
   routeGroup: RouteGroup | string,
   cacheStatus: "HIT" | "MISS" | "BYPASS",
   status: number,
-  durationMs: number
+  durationMs: number,
+  conversion?: string | null
 ): void {
   try {
     const binding = env.DMF_TALENTS_ANALYTICS;
     if (!binding || typeof binding.writeDataPoint !== "function") return;
     const { colo, country } = getEdgeCfMeta(request);
     const clientKind = getClientKind(request, url);
+    const form =
+      request.method === "POST" &&
+      status === 200 &&
+      request.headers.get("X-DMF-Analytics") === "1" &&
+      conversion &&
+      ["contact", "appointment", "profile", "hiring", "lead"].includes(conversion)
+        ? conversion
+        : "";
     binding.writeDataPoint({
-      blobs: [routeGroup, request.method, cacheStatus, colo, country, clientKind],
+      blobs: [routeGroup, request.method, cacheStatus, colo, country, clientKind, form],
       doubles: [status, Math.max(0, durationMs)],
       indexes: [routeGroup],
     });
@@ -353,7 +362,7 @@ export async function invalidateEdgeCachePaths(
             : normalizedPath === "/api/mcp"
               ? "mcp"
               : "html";
-      const keyUrl = `${baseOrigin}/__edge_cache/v1/${variant}${normalizedPath}`;
+      const keyUrl = `${baseOrigin}/__edge_cache/v2/${variant}${normalizedPath}`;
       try {
         await cache.delete(new Request(keyUrl, { method: "GET" }));
       } catch {
@@ -482,7 +491,8 @@ export async function handleEdgeFetch(
     routeGroup,
     policy ? "MISS" : "BYPASS",
     response.status,
-    Date.now() - start
+    Date.now() - start,
+    response.headers.get("X-DMF-Conversion")
   );
 
   if (!policy) {

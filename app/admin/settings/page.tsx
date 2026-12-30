@@ -1,133 +1,123 @@
-import { Save, Server, Globe, Shield, CheckCircle2 } from "lucide-react";
-import { PRIMARY_CONTACT } from "@/lib/company/contact";
+import Link from "next/link";
+import { requireAdmin } from "@/lib/auth/admin";
+import { operationsHealth } from "@/lib/ops/health";
+import { textProvider, WORKERS_AI_MODEL } from "@/lib/ai/text";
+import { teamRecipient } from "@/lib/email/routing";
+import {
+  workerBindings,
+  cloudflareMailEnabled,
+  r2UploadsEnabled,
+  workersAIEnabled,
+} from "@/lib/cloudflare/services";
 
-export default async function SettingsPage({
-  searchParams,
-}: {
-  searchParams?: Promise<{ saved?: string; siteName?: string }>;
-}) {
-  const params = searchParams ? await searchParams : undefined;
-  const isSaved = params?.saved === "1";
-  const siteName = params?.siteName?.trim() || "DMF Germany";
+export const dynamic = "force-dynamic";
 
+export default async function SettingsPage() {
+  await requireAdmin();
+  const env = workerBindings();
+  const { checks } = await operationsHealth();
+  const delivery = checks.configuration;
+  const queue = checks.notifications;
+  const items = [
+    [
+      "Thư giao dịch",
+      cloudflareMailEnabled() ? "Cloudflare Email Sending" : "SMTP / Resend",
+      delivery.smtpConfigured && delivery.deliveryEnabled,
+    ],
+    [
+      "AI văn bản",
+      workersAIEnabled() ? WORKERS_AI_MODEL : (textProvider() ?? "Tắt"),
+      workersAIEnabled() ? !!env?.AI?.run : !!textProvider(),
+    ],
+    [
+      "Ảnh công khai mới",
+      r2UploadsEnabled() ? "R2 · dmf-talents-media" : "Supabase Storage",
+      r2UploadsEnabled() ? !!env?.DMF_PUBLIC_MEDIA?.put : delivery.databaseConfigured,
+    ],
+    [
+      "Thống kê",
+      "Workers Analytics Engine",
+      !!env?.DMF_TALENTS_ANALYTICS && !!process.env.CF_ANALYTICS_API_TOKEN,
+    ],
+    [
+      "Chặn bot",
+      "Cloudflare Turnstile",
+      !!(
+        process.env.TURNSTILE_SECRET &&
+        process.env.TURNSTILE_HOSTNAMES &&
+        process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY
+      ),
+    ],
+    [
+      "Giới hạn yêu cầu",
+      "Workers Rate Limiting",
+      !!(env?.DMF_RL_API && env?.DMF_RL_CHAT && env?.DMF_RL_CONTACT),
+    ],
+    [
+      "Gửi lại thông báo",
+      "Workers Cron · 5 phút/lần",
+      !!(env?.WORKER_SELF_REFERENCE && process.env.DMF_OPS_TOKEN),
+    ],
+    ["Hủy nhận thư", "Workers KV", !!env?.UNSUBSCRIBES_KV],
+    ["Đăng nhập, dữ liệu và hồ sơ riêng", "Supabase", checks.database.status === "ok"],
+  ] as const;
   return (
-    <form action="/admin/settings" method="GET" className="space-y-6 p-6">
-      <input type="hidden" name="saved" value="1" />
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold text-slate-900">System Settings</h1>
-        <button
-          type="submit"
-          className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
-        >
-          <Save size={18} />
-          <span>Save Changes</span>
-        </button>
+    <div className="space-y-6 p-6">
+      <div>
+        <h1 className="text-2xl font-bold text-slate-900">Dịch vụ website</h1>
+        <p className="mt-1 text-sm text-slate-600">
+          Cấu hình lấy từ bản triển khai Cloudflare Workers. Trang này kiểm tra kết nối cơ sở dữ
+          liệu và hàng đợi, không gửi thư hoặc gọi mô hình AI.
+        </p>
       </div>
-
-      {isSaved && (
-        <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">
-          <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-          <span>System settings saved and verified successfully.</span>
+      <section className="grid gap-4 rounded-xl border border-slate-200 bg-white p-5 md:grid-cols-3">
+        <div>
+          <h2 className="text-sm text-slate-500">Hộp thư chung</h2>
+          <p className="break-all font-semibold">{teamRecipient() || "Chưa đặt"}</p>
         </div>
-      )}
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* General Information */}
-        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-4">
-          <div className="flex items-center gap-3 border-b border-slate-100 pb-4 mb-4">
-            <div className="p-2 bg-slate-100 rounded-lg">
-              <Globe className="w-5 h-5 text-slate-600" />
-            </div>
-            <h3 className="font-semibold text-slate-900">General Information</h3>
-          </div>
-
-          <div className="space-y-3">
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Site Name</label>
-              <input
-                type="text"
-                name="siteName"
-                defaultValue={siteName}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Support Email</label>
-              <input
-                type="email"
-                defaultValue={process.env.CONTACT_EMAIL || PRIMARY_CONTACT.email}
-                readOnly
-                className="w-full px-3 py-2 border border-slate-200 bg-slate-50 text-slate-500 rounded-lg cursor-not-allowed"
-              />
-              <p className="text-xs text-slate-400 mt-1">Managed in .env file</p>
-            </div>
-          </div>
+        <div>
+          <h2 className="text-sm text-slate-500">Yêu cầu hẹn</h2>
+          <p className="break-all font-semibold">{teamRecipient(true) || "Chưa đặt"}</p>
+          {!process.env.APPOINTMENT_EMAIL?.trim() && (
+            <p className="text-xs text-amber-700">Đang dùng hộp thư chung</p>
+          )}
         </div>
-
-        {/* System Status */}
-        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-4">
-          <div className="flex items-center gap-3 border-b border-slate-100 pb-4 mb-4">
-            <div className="p-2 bg-blue-50 rounded-lg">
-              <Server className="w-5 h-5 text-blue-600" />
-            </div>
-            <h3 className="font-semibold text-slate-900">System Status</h3>
-          </div>
-
-          <div className="space-y-4">
-            <StatusItem
-              label="Supabase Database"
-              status="Connected"
-              color="text-green-600 bg-green-50"
-            />
-            <StatusItem
-              label="SMTP Email Service"
-              status="Active"
-              color="text-green-600 bg-green-50"
-            />
-            <StatusItem
-              label="Google Analytics"
-              status={process.env.NEXT_PUBLIC_GA_ID ? "Connected" : "Missing"}
-              color={
-                process.env.NEXT_PUBLIC_GA_ID
-                  ? "text-green-600 bg-green-50"
-                  : "text-red-600 bg-red-50"
-              }
-            />
-          </div>
+        <div>
+          <h2 className="text-sm text-slate-500">Hàng đợi thông báo</h2>
+          <p className={queue.status === "ok" ? "text-green-700" : "text-amber-700"}>
+            {queue.pending === null
+              ? "Không đọc được hàng đợi"
+              : `${queue.pending} chờ · ${queue.failed} lỗi · ${queue.staleSending} quá hạn`}
+          </p>
         </div>
-
-        {/* Security Section */}
-        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-4 lg:col-span-2">
-          <div className="flex items-center gap-3 border-b border-slate-100 pb-4 mb-4">
-            <div className="p-2 bg-purple-50 rounded-lg">
-              <Shield className="w-5 h-5 text-purple-600" />
-            </div>
-            <h3 className="font-semibold text-slate-900">Security & Environment</h3>
+      </section>
+      <dl className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white px-5">
+        {items.map(([name, provider, ready]) => (
+          <div key={name} className="flex flex-wrap items-center justify-between gap-3 py-4">
+            <dt className="font-medium text-slate-900">
+              {name}
+              <div className="break-all text-sm font-normal text-slate-500">{provider}</div>
+            </dt>
+            <dd className={ready ? "text-sm text-green-700" : "text-sm text-amber-700"}>
+              {ready ? "Đã cấu hình" : "Cần kiểm tra"}
+            </dd>
           </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="p-4 border border-slate-200 rounded-lg">
-              <p className="text-sm text-slate-500">Google Analytics ID</p>
-              <p className="font-mono text-sm font-medium mt-1">
-                {process.env.NEXT_PUBLIC_GA_ID || "Not set"}
-              </p>
-            </div>
-            <div className="p-4 border border-slate-200 rounded-lg">
-              <p className="text-sm text-slate-500">Node Environment</p>
-              <p className="font-mono text-sm font-medium mt-1 uppercase">{process.env.NODE_ENV}</p>
-            </div>
-          </div>
-        </div>
+        ))}
+      </dl>
+      <div className="flex flex-wrap gap-5 text-sm text-blue-700 underline">
+        <Link href="/admin/analytics">Thống kê</Link>
+        <Link href="/admin/requests">Hộp thư quản trị</Link>
+        <Link href="/admin/notifications">Lịch sử gửi thư</Link>
+        {process.env.CF_ACCOUNT_ID && (
+          <a
+            target="_blank"
+            rel="noopener noreferrer"
+            href={`https://dash.cloudflare.com/${process.env.CF_ACCOUNT_ID}/workers/services/view/dmf-talents/production/settings`}
+          >
+            Cấu hình Worker trên Cloudflare
+          </a>
+        )}
       </div>
-    </form>
-  );
-}
-
-function StatusItem({ label, status, color }: { label: string; status: string; color: string }) {
-  return (
-    <div className="flex items-center justify-between p-3 rounded-lg border border-slate-100">
-      <span className="text-sm font-medium text-slate-700">{label}</span>
-      <span className={`px-2 py-1 rounded text-xs font-semibold ${color}`}>{status}</span>
     </div>
   );
 }

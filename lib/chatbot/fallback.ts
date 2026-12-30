@@ -1,9 +1,7 @@
-import { SITE_URL } from "@/lib/site";
+import { APPOINTMENT_URL, SITE_URL } from "@/lib/site";
 import { PRIMARY_CONTACT } from "@/lib/company/contact";
 
 export type SupportedChatLanguage = "de" | "en" | "vi";
-const CALENDLY_URL =
-  process.env.NEXT_PUBLIC_CALENDLY_URL || "https://calendly.com/contact-dmf/30min";
 
 // Curated orientation from the public azubi, skilled-workers, seasonal and
 // university pages. No live availability, prices, deadlines or legal decisions.
@@ -25,7 +23,7 @@ const faq = {
     process:
       "**Ablauf:** Zunächst werden Ziel, Profil und Bedarf geklärt. Danach folgen die Abstimmung passender Möglichkeiten, Vorbereitung und Prüfung der erforderlichen Unterlagen sowie gegebenenfalls Anerkennungs- und Visumschritte. Der genaue Ablauf und Zeitrahmen werden individuell vereinbart.",
     contact:
-      "**Kontakt und Beratung:** Nutzen Sie das Anfrageformular oder buchen Sie einen Beratungstermin. Unternehmen können ihren Personalbedarf angeben; Studieninteressierte können ihr Studienziel und ihren bisherigen Abschluss nennen.",
+      "**Kontakt und Beratung:** Nutzen Sie das Anfrageformular oder fragen Sie einen Beratungstermin an. Unternehmen können ihren Personalbedarf angeben; Studieninteressierte können ihr Studienziel und ihren bisherigen Abschluss nennen.",
     general:
       "Guten Tag! Dies ist der automatische FAQ-Chatbot von **DMF Talents** mit vorbereiteten Antworten zu Ausbildung, Fachkräften, Saisonarbeit, Studium, Ablauf, Unterlagen und Kosten. Wählen Sie ein Thema oder stellen Sie eine kurze Frage.",
     privacy:
@@ -39,7 +37,7 @@ const faq = {
       "Studium",
       "Personalbedarf für Arbeitgeber",
       "Kontaktformular",
-      "Beratung buchen",
+      "Termin anfragen",
     ],
     notice:
       "Eine Chatnachricht oder Kontaktdaten im Chat sind keine eingereichte Anfrage. Erst die Erfolgsbestätigung des abgesendeten Formulars bestätigt die Speicherung.",
@@ -61,7 +59,7 @@ const faq = {
     process:
       "**Process:** Start by clarifying your goal, profile and requirements. Next come matching suitable options, preparation and checking documents, followed by recognition and visa steps where applicable. The exact process and timing are agreed individually.",
     contact:
-      "**Contact and booking:** Use the inquiry form or book a consultation. Employers can specify staffing needs; prospective students can describe their study goal and existing qualifications.",
+      "**Contact and booking:** Use the inquiry form or request a consultation. Employers can specify staffing needs; prospective students can describe their study goal and existing qualifications.",
     general:
       "Hello! This is the automated **DMF Talents** FAQ chatbot with prepared answers about vocational training, skilled workers, seasonal work, university, process, documents and pricing. Choose a topic or ask a short question.",
     privacy:
@@ -75,7 +73,7 @@ const faq = {
       "University",
       "Employer staffing inquiry",
       "Contact form",
-      "Book a consultation",
+      "Request a consultation",
     ],
     notice:
       "A chat message or contact details pasted in chat are not a submitted inquiry. Only the success confirmation after submitting the form confirms that it was saved.",
@@ -111,7 +109,7 @@ const faq = {
       "Đại học",
       "Nhu cầu nhân sự cho doanh nghiệp",
       "Biểu mẫu liên hệ",
-      "Đặt lịch tư vấn",
+      "Yêu cầu lịch tư vấn",
     ],
     notice:
       "Tin nhắn hoặc thông tin liên hệ trong chat không phải yêu cầu đã gửi. Chỉ thông báo thành công sau khi gửi biểu mẫu mới xác nhận yêu cầu đã được lưu.",
@@ -218,7 +216,7 @@ export function getGuidedChatResponse(
     );
   links.push(
     link(5),
-    `[${t.links[6]}](${CALENDLY_URL})`,
+    `[${t.links[6]}](${APPOINTMENT_URL})`,
     `[${PRIMARY_CONTACT.email}](mailto:${PRIMARY_CONTACT.email})`
   );
   return `${t[topic]}\n\n${links.map((item) => `• ${item}`).join("\n")}\n\n${t.notice}`;

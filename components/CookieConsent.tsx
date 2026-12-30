@@ -41,6 +41,9 @@ export function useConsent() {
 export function hasAnalyticsConsent() {
   return typeof window !== "undefined" && decodeConsent(read()).analytics;
 }
+export function analyticsHeaders(): Record<string, string> {
+  return hasAnalyticsConsent() ? { "X-DMF-Analytics": "1" } : {};
+}
 export function openConsentSettings() {
   window.dispatchEvent(new Event("dmf-open-consent"));
 }
@@ -49,7 +52,7 @@ const copy = {
     title: "Ihre Datenschutzeinstellungen",
     description:
       "Notwendige Funktionen bleiben aktiv. Sie entscheiden getrennt über Statistik und externe Videos. Ihre Auswahl können Sie jederzeit im Seitenende ändern.",
-    analytics: "Statistik (Google Analytics)",
+    analytics: "Statistik (Cloudflare)",
     media: "Externe Videos (YouTube)",
     accept: "Alle erlauben",
     reject: "Nur notwendige",
@@ -60,7 +63,7 @@ const copy = {
     title: "Your privacy choices",
     description:
       "Essential functions remain active. Choose separately for analytics and external videos. You can change your choice in the footer at any time.",
-    analytics: "Analytics (Google Analytics)",
+    analytics: "Analytics (Cloudflare)",
     media: "External videos (YouTube)",
     accept: "Allow all",
     reject: "Necessary only",
@@ -71,7 +74,7 @@ const copy = {
     title: "Lựa chọn quyền riêng tư",
     description:
       "Chức năng cần thiết luôn hoạt động. Anh chị chọn riêng cho thống kê và video bên ngoài. Có thể thay đổi lựa chọn tại cuối trang bất cứ lúc nào.",
-    analytics: "Thống kê (Google Analytics)",
+    analytics: "Thống kê (Cloudflare)",
     media: "Video bên ngoài (YouTube)",
     accept: "Cho phép tất cả",
     reject: "Chỉ cần thiết",

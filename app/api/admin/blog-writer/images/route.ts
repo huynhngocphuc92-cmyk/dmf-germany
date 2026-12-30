@@ -1,26 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth/admin";
 import { adminAuthorizationResponse } from "@/lib/auth/admin-http";
-import { ImageSuggestion } from "@/app/admin/blog-writer/types";
-
-const UNSPLASH_ACCESS_KEY = process.env.UNSPLASH_ACCESS_KEY;
-
-interface UnsplashPhoto {
-  id: string;
-  description: string | null;
-  alt_description: string | null;
-  urls: {
-    small: string;
-    regular: string;
-    full: string;
-  };
-  user: {
-    name: string;
-    links: {
-      html: string;
-    };
-  };
-}
+import { searchLibraryImages } from "@/lib/blog/library-images";
 
 export async function GET(request: NextRequest) {
   try {
@@ -34,54 +15,10 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Query parameter is required" }, { status: 400 });
     }
 
-    // Check if Unsplash API key is configured
-    if (!UNSPLASH_ACCESS_KEY) {
-      // Return placeholder images if no API key
-      return NextResponse.json({
-        success: true,
-        data: generatePlaceholderImages(query),
-        source: "placeholder",
-      });
-    }
-
-    // Search Unsplash
-    const unsplashResponse = await fetch(
-      `https://api.unsplash.com/search/photos?query=${encodeURIComponent(query)}&per_page=12&orientation=landscape`,
-      {
-        headers: {
-          Authorization: `Client-ID ${UNSPLASH_ACCESS_KEY}`,
-        },
-      }
-    );
-
-    if (!unsplashResponse.ok) {
-      console.error("Unsplash API error:", await unsplashResponse.text());
-      return NextResponse.json({
-        success: true,
-        data: generatePlaceholderImages(query),
-        source: "placeholder",
-      });
-    }
-
-    const unsplashData = await unsplashResponse.json();
-
-    const images: ImageSuggestion[] = unsplashData.results.map((photo: UnsplashPhoto) => ({
-      id: photo.id,
-      query,
-      description: photo.alt_description || photo.description || query,
-      urls: {
-        small: photo.urls.small,
-        regular: photo.urls.regular,
-        full: photo.urls.full,
-      },
-      author: photo.user.name,
-      authorUrl: photo.user.links.html,
-    }));
-
     return NextResponse.json({
       success: true,
-      data: images,
-      source: "unsplash",
+      data: searchLibraryImages(query.trim()),
+      source: "dmf",
     });
   } catch (error) {
     const denied = adminAuthorizationResponse(error);
@@ -92,26 +29,4 @@ export async function GET(request: NextRequest) {
       { status: 500 }
     );
   }
-}
-
-function generatePlaceholderImages(query: string): ImageSuggestion[] {
-  // Generate placeholder images using a service like placeholder.com or picsum
-  const placeholders: ImageSuggestion[] = [];
-
-  for (let i = 0; i < 6; i++) {
-    placeholders.push({
-      id: `placeholder-${i}`,
-      query,
-      description: `${query} - Image ${i + 1}`,
-      urls: {
-        small: `https://picsum.photos/seed/${encodeURIComponent(query + i)}/400/300`,
-        regular: `https://picsum.photos/seed/${encodeURIComponent(query + i)}/800/600`,
-        full: `https://picsum.photos/seed/${encodeURIComponent(query + i)}/1920/1080`,
-      },
-      author: "Picsum Photos",
-      authorUrl: "https://picsum.photos",
-    });
-  }
-
-  return placeholders;
 }

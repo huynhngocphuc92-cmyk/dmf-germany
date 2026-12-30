@@ -1,6 +1,7 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { DEFAULT_GEMINI_MODEL, runWithGeminiFallback } from "@/lib/ai/gemini";
-import { runWithOpenRouterFallback } from "@/lib/ai/openrouter";
+import { generateText, textProvider } from "@/lib/ai/text";
+import { workersAIEnabled } from "@/lib/cloudflare/services";
 import type {
   DocumentTypeKey,
   DocumentVariant,
@@ -45,11 +46,9 @@ async function runPortalTextAI(
     return null;
   }
 
-  const openRouterKey = process.env.OPENROUTER_API_KEY?.trim();
-  if (openRouterKey) {
+  if (textProvider()) {
     try {
-      const { text } = await runWithOpenRouterFallback(
-        openRouterKey,
+      const { text } = await generateText(
         [
           { role: "system", content: systemPrompt },
           { role: "user", content: userPayload },
@@ -64,6 +63,7 @@ async function runPortalTextAI(
     }
   }
 
+  if (workersAIEnabled()) return null;
   const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY;
   if (geminiKey) {
     try {
@@ -330,6 +330,7 @@ export async function inspectStudentDocument(params: {
 
   const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY;
   if (
+    workersAIEnabled() ||
     !apiKey ||
     !params.fileBytes ||
     params.fileBytes.byteLength === 0 ||

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { checkRateLimit, getClientIp, RATE_LIMITS } from "@/lib/rate-limit";
-import { runWithOpenRouterFallback } from "@/lib/ai/openrouter";
+import { generateText, textProvider } from "@/lib/ai/text";
 
 const pathwayCheckSchema = z.object({
   age: z.number().int().min(16).max(55),
@@ -168,9 +168,8 @@ export async function POST(request: NextRequest) {
     }
 
     const fallback = buildDeterministicPathway(parsed.data);
-    const apiKey = process.env.OPENROUTER_API_KEY?.trim();
 
-    if (!apiKey) {
+    if (!textProvider()) {
       return NextResponse.json({
         success: true,
         data: fallback,
@@ -221,8 +220,7 @@ Antworte AUSSCHLIESSLICH als valides JSON-Objekt:
 }`;
 
     try {
-      const { text } = await runWithOpenRouterFallback(
-        apiKey,
+      const { text } = await generateText(
         [
           { role: "system", content: systemPrompt },
           { role: "user", content: JSON.stringify(parsed.data) },

@@ -4,6 +4,8 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createClient } from "@/utils/supabase/server";
 import { isAdminUser } from "@/lib/auth/admin-policy";
+import { workersAIEnabled } from "@/lib/cloudflare/services";
+import { mailSender, teamRecipient, telegramConfig } from "@/lib/email/routing";
 import { getMailTransporter } from "@/lib/email/transporter";
 import { isNotificationDeliveryEnabled } from "@/lib/env/runtime";
 import { escapeHtml } from "@/lib/sanitize";
@@ -542,28 +544,23 @@ async function notifyAdminStudentDossierSubmitted(profile: StudentProfile): Prom
   const adminUrl = `${SITE_URL}/admin/candidates`;
 
   // 1. Optional Telegram alert
-  const token = process.env.TELEGRAM_BOT_TOKEN;
-  const chatId = process.env.TELEGRAM_CHAT_ID;
-  if (token && chatId) {
-    await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+  const telegram = telegramConfig();
+  if (telegram) {
+    await fetch(`https://api.telegram.org/bot${telegram.token}/sendMessage`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal: AbortSignal.timeout(8000),
       body: JSON.stringify({
-        chat_id: chatId,
+        chat_id: telegram.chatId,
         text: `${title}\nDiện: ${profile.program_track.toUpperCase()} • Tiếng Đức: ${profile.german_level}\nNghề mục tiêu: ${profile.target_profession || "Chưa điền"}\nKiểm duyệt tại: ${adminUrl}`,
       }),
     }).catch(() => null);
   }
 
-  // 2. Optional SMTP alert to Admin
+  // 2. Email alert to Admin
   const transporter = getMailTransporter();
-  const smtpUser = process.env.SMTP_USER?.trim();
-  const from =
-    process.env.SMTP_FROM?.trim() ||
-    (smtpUser?.includes("@") ? smtpUser : process.env.CONTACT_EMAIL?.trim()) ||
-    smtpUser;
-  const recipient = process.env.CONTACT_EMAIL?.trim();
+  const from = mailSender();
+  const recipient = teamRecipient();
 
   if (transporter && from && recipient) {
     const html = `
@@ -582,7 +579,7 @@ async function notifyAdminStudentDossierSubmitted(profile: StudentProfile): Prom
         subject: title,
         html,
       })
-      .catch(() => null);
+      .catch(() => console.error("[Notifications] portal email failed"));
   }
 }
 
@@ -1049,9 +1046,9 @@ export async function finalizeStudentDocumentUploadAction(input: {
     }
 
     let fileBytes: Uint8Array | undefined;
-    const hasGeminiKey = Boolean(
-      process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY
-    );
+    const hasGeminiKey =
+      !workersAIEnabled() &&
+      Boolean(process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY);
     if ((profile.ai_enabled || isAdmin) && hasGeminiKey && input.fileSize <= 8 * 1024 * 1024) {
       const { data: downloaded } = await storageClient.storage
         .from(STUDENT_DOCS_BUCKET)

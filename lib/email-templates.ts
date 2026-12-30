@@ -1,4 +1,4 @@
-import { SITE_URL } from "@/lib/site";
+import { APPOINTMENT_URL, SITE_URL } from "@/lib/site";
 /**
  * DMF Germany – Email Templates
  * HTML email templates cho auto-reply và notifications
@@ -86,6 +86,14 @@ function baseLayout(content: string, previewText = ""): string {
 // TEMPLATE 1: Contact Form Auto-reply
 // ============================================
 
+export function appointmentAutoReplyTemplate(name: string): string {
+  return baseLayout(
+    `<h2>Vielen Dank, ${escapeHtml(name)}!</h2>
+     <p>Wir haben Ihre Terminanfrage für Umit Elezov erhalten. Unser Team meldet sich zur Abstimmung bei Ihnen. Der Termin ist erst nach unserer Bestätigung verbindlich.</p>`,
+    "Ihre Terminanfrage ist bei uns eingegangen"
+  );
+}
+
 export function contactAutoReplyTemplate(name: string): string {
   const safeName = escapeHtml(name);
 
@@ -105,8 +113,8 @@ export function contactAutoReplyTemplate(name: string): string {
     </div>
 
     <div style="background:#fff7ed;border-radius:8px;padding:20px 24px;margin-bottom:24px;text-align:center;">
-      <p style="margin:0 0 12px;color:${DMF_BLUE};font-size:15px;font-weight:600;">Möchten Sie sofort einen Termin buchen?</p>
-      <a href="https://calendly.com/contact-dmf/30min" 
+      <p style="margin:0 0 12px;color:${DMF_BLUE};font-size:15px;font-weight:600;">Möchten Sie einen Termin anfragen?</p>
+      <a href="${APPOINTMENT_URL}"
          style="display:inline-block;background:${DMF_ORANGE};color:#ffffff;padding:12px 28px;border-radius:8px;text-decoration:none;font-size:15px;font-weight:600;">
         📅 Kostenloses Beratungsgespräch
       </a>
@@ -192,9 +200,9 @@ export function inquiryAutoReplyTemplate(name: string, company?: string): string
     </div>
 
     <div style="text-align:center;margin-bottom:24px;">
-      <a href="https://calendly.com/contact-dmf/30min" 
+      <a href="${APPOINTMENT_URL}"
          style="display:inline-block;background:${DMF_BLUE};color:#ffffff;padding:14px 32px;border-radius:8px;text-decoration:none;font-size:15px;font-weight:600;letter-spacing:0.3px;">
-        📅 Erstgespräch jetzt buchen
+        📅 Erstgespräch anfragen
       </a>
       <p style="margin:10px 0 0;color:#94a3b8;font-size:12px;">Kostenlos und unverbindlich · 30 Minuten</p>
     </div>
@@ -235,9 +243,9 @@ export function profileInquiryAutoReplyTemplate(name: string, candidateCode: str
 
     <div style="text-align:center;margin-bottom:24px;">
       <p style="margin:0 0 12px;color:#475569;font-size:14px;">Möchten Sie mehr Kandidaten sehen oder direkt sprechen?</p>
-      <a href="https://calendly.com/contact-dmf/30min" 
+      <a href="${APPOINTMENT_URL}"
          style="display:inline-block;background:${DMF_ORANGE};color:#ffffff;padding:12px 28px;border-radius:8px;text-decoration:none;font-size:15px;font-weight:600;">
-        📅 Beratungsgespräch buchen
+        📅 Beratungsgespräch anfragen
       </a>
     </div>
   `;

@@ -4,14 +4,17 @@ import { isValidBusinessPhone, BUSINESS_PHONE_ERROR_MESSAGE } from "@/lib/valida
 const SEND_ERROR = "Fehler beim Senden. Bitte versuchen Sie es später noch einmal.";
 
 // Keep the previous payload shape and order for stable retry keys.
-export function readContactForm(form: FormData) {
+export function readContactForm(form: FormData, appointment = false) {
   const value = (name: string) => String(form.get(name) ?? "");
   return {
     name: value("name"),
     email: value("email"),
     phone: value("phone"),
     company: value("company"),
-    message: value("message"),
+    message: appointment
+      ? `Terminanfrage für Umit Elezov: ${value("message").trim()}`
+      : value("message"),
+    ...(appointment ? { sourcePath: "/termin" } : {}),
     privacy: form.get("privacy") === "on",
     bot_check: value("bot_check"),
   };
@@ -25,7 +28,8 @@ export async function validateContactPhone(phone: string) {
 export async function submitContactForm(
   data: ReturnType<typeof readContactForm>,
   key: string,
-  turnstileToken?: string
+  turnstileToken?: string,
+  analytics = false
 ) {
   let response: Response;
   let result;
@@ -35,7 +39,11 @@ export async function submitContactForm(
       const response = await fetch("/api/contact", {
         method: "POST",
         signal,
-        headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": key,
+          ...(analytics ? { "X-DMF-Analytics": "1" } : {}),
+        },
         body: JSON.stringify(bodyPayload),
       });
       const result = await response.json();

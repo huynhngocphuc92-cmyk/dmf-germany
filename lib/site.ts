@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 
 // Canonical identity is independent of preview hosts and deployment environment variables.
 export const SITE_URL = "https://www.dmf-talents.de";
+export const APPOINTMENT_URL = `${SITE_URL}/termin`;
 export const SITE_NAME = "DMF Talents";
 export const SITE_DESCRIPTION =
   "Personalvermittlung aus Vietnam für deutsche Arbeitgeber: Qualifizierte Fachkräfte (§ 18a/§ 81a), Azubis (§ 16a) & Saisonkräfte mit B1/B2-Deutsch und direkter Vertretung in Deutschland.";

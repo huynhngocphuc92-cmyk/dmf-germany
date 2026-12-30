@@ -1,4 +1,5 @@
 "use client";
+import { analyticsHeaders } from "@/components/CookieConsent";
 import { useId, useRef, useState, useEffect, type ReactNode } from "react";
 import Link from "next/link";
 import { useForm } from "react-hook-form";
@@ -19,7 +20,6 @@ import {
 import type { InstantMatchedCandidate } from "@/app/api/hiring/parse/route";
 import { currentRequestContext } from "@/lib/intake/context";
 import { useSubmissionKey } from "@/lib/intake/client";
-import { trackEvent } from "@/components/analytics/GoogleAnalytics";
 
 function Field({
   id,
@@ -202,7 +202,11 @@ export function HiringRequestForm({
     try {
       const response = await fetch("/api/hiring", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+        headers: {
+          "Content-Type": "application/json",
+          ...analyticsHeaders(),
+          "Idempotency-Key": key,
+        },
         body: JSON.stringify(
           turnstileToken ? { ...body, "cf-turnstile-response": turnstileToken } : body
         ),
@@ -213,11 +217,6 @@ export function HiringRequestForm({
         return;
       }
       setSaved(result.requestId || key);
-      if (!result.duplicate)
-        trackEvent("generate_lead", {
-          form: candidateId ? "profile" : "hiring",
-          service: values.service,
-        });
     } catch {
       setError(t.error);
     } finally {

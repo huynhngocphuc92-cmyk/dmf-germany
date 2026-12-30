@@ -88,7 +88,13 @@ export const postFormSchema = z.object({
     }),
   excerpt: z.string().optional(),
   content: z.string().min(1, { message: "Inhalt ist erforderlich" }),
-  cover_image: z.string().url().optional().or(z.literal("")),
+  cover_image: z
+    .union([
+      z.url(),
+      z.string().regex(/^\/images\/[\w/-]+\.(?:jpe?g|png|avif|webp)$/i),
+      z.literal(""),
+    ])
+    .optional(),
   status: z.enum(["draft", "published"], { message: "Ungültiger Status" }),
   meta_title: z.string().optional(),
   meta_description: z.string().optional(),

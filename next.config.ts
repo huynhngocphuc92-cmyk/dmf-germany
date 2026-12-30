@@ -3,7 +3,6 @@ import { validateBuildEnvironment } from "./lib/env/build";
 import { BLOG_BENCHMARK_REDIRECTS, TRUST_ANCHOR_REWRITES } from "./lib/geo/markdown-negotiation";
 import type { NextConfig } from "next";
 import bundleAnalyzer from "@next/bundle-analyzer";
-import { withSentryConfig } from "@sentry/nextjs/config";
 
 if (process.env.NODE_ENV === "development") {
   void initOpenNextCloudflareForDev();
@@ -19,12 +18,13 @@ const nextConfig: NextConfig = {
   // Resolve dynamic blog metadata before headers: old URLs must be real 308s,
   // and unpublished posts real 404s, rather than streamed 200 responses.
   htmlLimitedBots: /.*/,
-  // 1. Image Optimization: Allow Supabase Storage
+  // Public R2 uploads and legacy image sources
   images: {
     formats: ["image/avif", "image/webp"],
     // Add quality options to fix warnings
     qualities: [75, 90],
     remotePatterns: [
+      { protocol: "https", hostname: "media.dmf-talents.de", pathname: "/uploads/**" },
       {
         protocol: "https",
         hostname: "**.supabase.co", // Covers all Supabase projects
@@ -92,12 +92,12 @@ const nextConfig: NextConfig = {
             key: "Content-Security-Policy",
             value: [
               "default-src 'self'",
-              "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.googletagmanager.com https://*.googletagmanager.com https://www.google-analytics.com https://static.cloudflareinsights.com https://challenges.cloudflare.com",
+              "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://static.cloudflareinsights.com https://challenges.cloudflare.com",
               "style-src 'self' 'unsafe-inline'",
               "font-src 'self'",
-              "img-src 'self' data: blob: https://*.supabase.co https://images.unsplash.com https://picsum.photos https://dmf.edu.vn https://*.google-analytics.com https://*.googletagmanager.com https://cdnjs.cloudflare.com https://*.tile.openstreetmap.org https://media.dmf-talents.de",
+              "img-src 'self' data: blob: https://*.supabase.co https://images.unsplash.com https://picsum.photos https://dmf.edu.vn https://*.tile.openstreetmap.org https://media.dmf-talents.de",
               "media-src 'self' blob: https://*.supabase.co https://media.dmf-talents.de",
-              "connect-src 'self' https://*.supabase.co https://api.telegram.org https://*.google-analytics.com https://*.analytics.google.com https://analytics.google.com https://*.googletagmanager.com https://*.tile.openstreetmap.org https://api.x.ai https://cloudflareinsights.com https://challenges.cloudflare.com https://media.dmf-talents.de",
+              "connect-src 'self' https://*.supabase.co https://*.tile.openstreetmap.org https://cloudflareinsights.com https://challenges.cloudflare.com https://media.dmf-talents.de",
               "frame-src https://www.youtube-nocookie.com https://challenges.cloudflare.com",
               "frame-ancestors 'self'",
               "form-action 'self'",
@@ -130,29 +130,4 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default withSentryConfig(withBundleAnalyzer(nextConfig), {
-  // Sentry organization and project for source maps upload
-  org: process.env.SENTRY_ORG,
-  project: process.env.SENTRY_PROJECT,
-
-  // Only print logs for uploading source maps in CI
-  silent: !process.env.CI,
-
-  // Upload source maps to Sentry for better stack traces
-  widenClientFileUpload: true,
-
-  webpack: {
-    autoInstrumentServerFunctions: false,
-    treeshake: {
-      removeDebugLogging: true,
-    },
-  },
-
-  // Hides Sentry source maps from the client bundle
-  sourcemaps: {
-    deleteSourcemapsAfterUpload: true,
-  },
-
-  // Route browser requests to Sentry through Next.js (avoids ad-blockers)
-  tunnelRoute: "/monitoring",
-});
+export default withBundleAnalyzer(nextConfig);

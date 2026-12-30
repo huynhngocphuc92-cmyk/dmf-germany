@@ -10,8 +10,9 @@ export function isOptimizablePublicImage(source: string): boolean {
     return (
       url.protocol === "https:" &&
       !url.port &&
-      url.hostname.endsWith(".supabase.co") &&
-      url.pathname.startsWith("/storage/v1/object/public/")
+      ((url.hostname.endsWith(".supabase.co") &&
+        url.pathname.startsWith("/storage/v1/object/public/")) ||
+        (url.hostname === "media.dmf-talents.de" && url.pathname.startsWith("/uploads/")))
     );
   } catch {
     return false;

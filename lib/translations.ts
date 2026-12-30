@@ -179,26 +179,25 @@ export const TRANSLATIONS = {
             storageTitle: "Speicherdauer",
             storageText:
               "Die von Ihnen im Kontaktformular oder Chatbot eingegebenen Daten verbleiben bei uns, bis Sie uns zur Löschung auffordern, Ihre Einwilligung zur Speicherung widerrufen oder der Zweck für die Datenspeicherung entfällt. Sie haben jederzeit das Recht, Auskunft über Ihre gespeicherten Daten zu erhalten oder deren Löschung zu verlangen.",
-            nodemailerTitle: "E-Mail-Versand über Nodemailer",
-            nodemailerText:
-              "Für den Versand der Formulardaten verwenden wir den SMTP-Dienst von Gmail über die Bibliothek Nodemailer. Die von Ihnen eingegebenen Daten werden verschlüsselt über TLS/SSL an unsere E-Mail-Adresse übertragen. Empfänger der E-Mail ist ausschließlich DMF Vietnam.",
+            mailTitle: "E-Mail-Versand",
+            mailText:
+              "Cloudflare Email Sending versendet Bestätigungen und interne Benachrichtigungen zu Anfragen. DMF empfängt diese Nachrichten über Zoho Mail.",
           },
           thirdParty: {
             title: "5. Auftragsverarbeiter, Drittanbieter-Tools und Drittlandtransfer",
             hostingTitle: "Hosting (Cloudflare, Inc.) & Cloud-Datenbank (Supabase Inc.)",
             hostingText:
-              "Diese Website wird über das globale Edge-Netzwerk und Cloudflare Workers der Cloudflare, Inc. (101 Townsend St., San Francisco, CA 94107, USA / EU-Rechenzentren) bereitgestellt und ausgeliefert. Für die sichere Speicherung von B2B-Anfragen, Arbeitgeber-Datenraum-Konten und Bewerber-Portaldossiers nutzen wir Supabase (Supabase Inc., 970 Toa Payoh North #07-04, Singapur 318992 / EU-Serverinfrastruktur). Mit den Anbietern bestehen Auftragsverarbeitungsverträge inkl. EU-Standardvertragsklauseln (Art. 28, Art. 46 DSGVO) sowie – soweit einschlägig – Zertifizierungen nach dem EU-US Data Privacy Framework. Rechtsgrundlage ist Art. 6 Abs. 1 lit. b und lit. f DSGVO.",
-            telegramTitle:
-              "Webanalyse (Google Analytics 4) & Interne Benachrichtigungen (Telegram API)",
-            telegramText:
-              "Sofern Sie im Cookie-Banner ausdrücklich einwilligen (Art. 6 Abs. 1 lit. a DSGVO, § 25 Abs. 1 TDDDG), setzen wir Google Analytics 4 (Google Ireland Limited, Dublin, Irland) mit aktivierter IP-Anonymisierung ein. Sie können Ihre Einwilligung jederzeit über die Datenschutzeinstellungen im Footer widerrufen. Zur internen Echtzeit-Benachrichtigung unseres Teams bei eingehenden Anfragen nutzen wir verschlüsselt die Telegram API (Art. 6 Abs. 1 lit. f DSGVO).",
+              "Cloudflare Workers stellt die Website bereit. Cloudflare R2 speichert öffentliche Medien. Supabase verarbeitet Anmeldungen, Anfragen und geschützte Dokumente. Der Datenbankstandort des Projekts ist Mumbai, Indien.",
+            analyticsTitle: "Statistik mit Cloudflare Analytics Engine",
+            analyticsText:
+              "Für den technischen Betrieb erfassen wir unter anderem Seitengruppe, Antwortzeit und Fehlerstatus. Mit Ihrer Einwilligung zählen wir zusätzlich erfolgreiche Anfragen nach Formularart. Die Statistik enthält keine Formularinhalte. Ihre Auswahl können Sie im Seitenende ändern.",
             mapsTitle:
               "Externe Medien (YouTube Nocookie), Karten (OpenStreetMap) & KI-Assistenzsysteme",
             mapsText:
-              "Videos werden erst nach Ihrer Einwilligung im erweiterten Datenschutzmodus (youtube-nocookie.com, Google Ireland Limited) geladen. Interaktive Karten nutzen Leaflet und OpenStreetMap ohne Tracking-Cookies. Für unseren Chatbot (RecruitBot), die KI-Bedarfsanalyse und das Profil-Matching werden Eingaben über verschlüsselte API-Schnittstellen an Sprachmodell-Anbieter (Google Gemini / xAI / OpenRouter) übermittelt; es erfolgt kein Training öffentlicher KI-Modelle mit Ihren personenbezogenen Daten.",
-            calendlyTitle: "Terminvereinbarung (Calendly) & Drittlandtransfer (Art. 44 ff. DSGVO)",
-            calendlyText:
-              "Für Online-Terminbuchungen nutzen wir Calendly LLC (USA) auf Grundlage von Art. 6 Abs. 1 lit. b DSGVO. Da der Hauptsitz der DMF Vietnam Joint Stock Company in Vietnam liegt, erfolgt zur Durchführung vorvertraglicher Maßnahmen und der Fachkräftevermittlung zwischen Vietnam und Deutschland eine Datenübermittlung gemäß Art. 49 Abs. 1 lit. b DSGVO bzw. auf Basis geeigneter Garantien nach Art. 46 DSGVO.",
+              "Externe Videos werden erst nach Ihrer Einwilligung über YouTube im erweiterten Datenschutzmodus geladen. Interaktive Karten laden Kartenkacheln von OpenStreetMap. Cloudflare Workers AI verarbeitet Texteingaben für den Chat, die Bedarfsanalyse, den Profilvergleich und aktivierte Bewerbungshilfen.",
+            appointmentTitle: "Terminanfragen und Datenübermittlung",
+            appointmentText:
+              "Terminanfragen werden im DMF-System gespeichert und per E-Mail an unser Team weitergeleitet. Wir bestätigen den Termin gesondert. Für die Bearbeitung können Daten an unseren Hauptsitz in Vietnam übermittelt werden.",
           },
           rights: {
             title: "6. Ihre Rechte als betroffene Person",
@@ -1401,26 +1400,24 @@ export const TRANSLATIONS = {
             storageTitle: "Storage Duration",
             storageText:
               "The data you enter in the contact form or chatbot will remain with us until you ask us to delete it, revoke your consent to storage, or the purpose for data storage no longer applies. You have the right to request information about your stored data or request its deletion at any time.",
-            nodemailerTitle: "Email Sending via Nodemailer",
-            nodemailerText:
-              "For sending the form data, we use Gmail's SMTP service via the Nodemailer library. The data you enter is transmitted encrypted via TLS/SSL to our email address. The recipient of the email is exclusively DMF Vietnam.",
+            mailTitle: "Email delivery",
+            mailText:
+              "Cloudflare Email Sending sends receipts and internal notifications for inquiries. DMF receives these messages through Zoho Mail.",
           },
           thirdParty: {
             title: "5. Processors, Third-Party Tools and International Data Transfers",
             hostingTitle: "Hosting (Cloudflare, Inc.) & Cloud Database (Supabase Inc.)",
             hostingText:
-              "This website is hosted and delivered via Cloudflare Workers and the global edge network of Cloudflare, Inc. (101 Townsend St., San Francisco, CA 94107, USA / EU data centers). For secure storage of B2B inquiries, Employer Data Room accounts, and Applicant Portal dossiers, we use Supabase (Supabase Inc., Singapore / EU cloud infrastructure). Data Processing Agreements including EU Standard Contractual Clauses (Art. 28, Art. 46 GDPR) and, where applicable, EU-US Data Privacy Framework safeguards are in place. Legal basis: Art. 6 para. 1 lit. b and lit. f GDPR.",
-            telegramTitle:
-              "Web Analytics (Google Analytics 4) & Internal Notifications (Telegram API)",
-            telegramText:
-              "Only if you explicitly consent via our cookie banner (Art. 6 para. 1 lit. a GDPR, § 25 para. 1 TDDDG), we use Google Analytics 4 (Google Ireland Limited, Dublin, Ireland) with IP anonymization enabled. You may withdraw your consent at any time via the Privacy Settings in the footer. For internal real-time notifications of incoming inquiries to our team, we use the encrypted Telegram API (Art. 6 para. 1 lit. f GDPR).",
+              "Cloudflare Workers serves the website. Cloudflare R2 stores public media. Supabase handles sign-in, requests and private documents. The project database is in Mumbai, India.",
+            analyticsTitle: "Cloudflare Analytics Engine statistics",
+            analyticsText:
+              "Operational metrics include route group, response time and error status. With your consent we also count successful submissions by form type. These metrics exclude form contents. You can change your preferences in the footer.",
             mapsTitle: "External Media (YouTube Nocookie), Maps (OpenStreetMap) & AI Services",
             mapsText:
-              "External videos are only loaded after your consent in enhanced privacy mode (youtube-nocookie.com, Google Ireland Limited). Interactive maps use Leaflet and OpenStreetMap without tracking cookies. For our chatbot (RecruitBot), AI hiring analysis, and candidate matching, inputs are processed via encrypted API connections to LLM providers (Google Gemini / xAI / OpenRouter); personal data is not used to train public AI models.",
-            calendlyTitle:
-              "Appointment Scheduling (Calendly) & Third-Country Transfers (Art. 44 ff. GDPR)",
-            calendlyText:
-              "For appointment scheduling, we use Calendly LLC (USA) based on Art. 6 para. 1 lit. b GDPR. Because DMF Vietnam Joint Stock Company is headquartered in Vietnam, data transfers necessary for pre-contractual measures and international recruitment between Vietnam and Germany take place pursuant to Art. 49 para. 1 lit. b GDPR and appropriate safeguards under Art. 46 GDPR.",
+              "External YouTube videos load in enhanced privacy mode after your consent. Interactive maps load tiles from OpenStreetMap. Cloudflare Workers AI processes text for chat, hiring analysis, matching and enabled application assistance.",
+            appointmentTitle: "Appointment requests and data transfers",
+            appointmentText:
+              "DMF stores appointment requests and notifies the team by email. We confirm the time separately. Processing may involve transferring data to our headquarters in Vietnam.",
           },
           rights: {
             title: "6. Your Rights as a Data Subject",
@@ -2612,24 +2609,24 @@ export const TRANSLATIONS = {
             storageTitle: "Thời gian Lưu trữ",
             storageText:
               "Dữ liệu bạn nhập vào biểu mẫu liên hệ hoặc chatbot sẽ được lưu trữ với chúng tôi cho đến khi bạn yêu cầu chúng tôi xóa, thu hồi sự đồng ý của bạn về lưu trữ, hoặc mục đích lưu trữ dữ liệu không còn nữa. Bạn có quyền yêu cầu thông tin về dữ liệu đã lưu trữ hoặc yêu cầu xóa bất cứ lúc nào.",
-            nodemailerTitle: "Gửi Email qua Nodemailer",
-            nodemailerText:
-              "Để gửi dữ liệu biểu mẫu, chúng tôi sử dụng dịch vụ SMTP của Gmail thông qua thư viện Nodemailer. Dữ liệu bạn nhập được truyền mã hóa qua TLS/SSL đến địa chỉ email của chúng tôi. Người nhận email chỉ là DMF Vietnam.",
+            mailTitle: "Gửi email",
+            mailText:
+              "Cloudflare Email Sending gửi thư xác nhận và thông báo nội bộ về yêu cầu. DMF nhận các thông báo này qua Zoho Mail.",
           },
           thirdParty: {
             title: "5. Đơn vị Xử lý Dữ liệu, Công cụ Bên thứ ba & Chuyển dữ liệu Quốc tế",
             hostingTitle: "Hosting (Cloudflare, Inc.) & Cơ sở dữ liệu Đám mây (Supabase Inc.)",
             hostingText:
-              "Website được vận hành và phân phối trên nền tảng Cloudflare Workers và mạng lưới biên của Cloudflare, Inc. (101 Townsend St., San Francisco, CA 94107, Hoa Kỳ / cụm máy chủ EU). Dữ liệu yêu cầu tuyển dụng B2B, tài khoản Phòng dữ liệu Doanh nghiệp và hồ sơ Cổng Học viên được lưu trữ bảo mật trên Supabase (Supabase Inc., Singapore / hạ tầng máy chủ EU) theo Hợp đồng xử lý dữ liệu, Điều khoản hợp đồng tiêu chuẩn EU (Điều 28, Điều 46 GDPR) và khung EU-US Data Privacy Framework (nếu áp dụng).",
-            telegramTitle: "Phân tích Web (Google Analytics 4) & Thông báo Nội bộ (Telegram API)",
-            telegramText:
-              "Chỉ khi bạn đồng ý rõ ràng trên biểu ngữ Cookie (Điều 6 Khoản 1 Mục a GDPR, § 25 Khoản 1 TDDDG), chúng tôi mới kích hoạt Google Analytics 4 (Google Ireland Limited) với chế độ ẩn danh IP. Bạn có thể rút lại sự đồng ý bất kỳ lúc nào tại mục Cài đặt quyền riêng tư ở chân trang. Để thông báo nội bộ theo thời gian thực cho đội ngũ tư vấn, chúng tôi sử dụng Telegram API mã hóa (Điều 6 Khoản 1 Mục f GDPR).",
+              "Cloudflare Workers vận hành website. Cloudflare R2 lưu nội dung đa phương tiện công khai. Supabase xử lý đăng nhập, yêu cầu và tài liệu riêng. Cơ sở dữ liệu của dự án đặt tại Mumbai, Ấn Độ.",
+            analyticsTitle: "Thống kê với Cloudflare Analytics Engine",
+            analyticsText:
+              "Số liệu vận hành gồm nhóm trang, thời gian phản hồi và trạng thái lỗi. Khi bạn đồng ý, chúng tôi đếm thêm lượt gửi thành công theo loại biểu mẫu. Số liệu này không chứa nội dung biểu mẫu. Bạn có thể thay đổi lựa chọn ở cuối trang.",
             mapsTitle: "Nội dung ngoài (YouTube Nocookie), Bản đồ (OpenStreetMap) & Hệ thống AI",
             mapsText:
-              "Video chỉ được tải sau khi bạn đồng ý ở chế độ bảo mật nâng cao (youtube-nocookie.com). Bản đồ tương tác sử dụng Leaflet và OpenStreetMap không đặt cookie theo dõi. Đối với Chatbot (RecruitBot), công cụ phân tích JD và gợi ý ứng viên bằng AI, dữ liệu đầu vào được xử lý qua kết nối API mã hóa tới nhà cung cấp mô hình ngôn ngữ (Google Gemini / xAI / OpenRouter) và không được dùng để huấn luyện mô hình AI công cộng.",
-            calendlyTitle: "Đặt lịch hẹn (Calendly) & Chuyển dữ liệu Quốc tế (Điều 44–49 GDPR)",
-            calendlyText:
-              "Để đặt lịch hẹn trực tuyến, chúng tôi sử dụng Calendly LLC (Hoa Kỳ) theo Điều 6 Khoản 1 Mục b GDPR. Do trụ sở chính của DMF Vietnam đặt tại Việt Nam, việc truyền dữ liệu phục vụ các biện pháp tiền hợp đồng và kết nối tuyển dụng giữa Việt Nam và CHLB Đức được thực hiện theo Điều 49 Khoản 1 Mục b GDPR và các biện pháp bảo đảm phù hợp theo Điều 46 GDPR.",
+              "Video YouTube chỉ tải ở chế độ bảo mật nâng cao khi bạn đồng ý. Bản đồ tương tác tải dữ liệu từ OpenStreetMap. Cloudflare Workers AI xử lý văn bản cho chatbot, phân tích nhu cầu, đối chiếu hồ sơ và các tính năng hỗ trợ ứng tuyển đã bật.",
+            appointmentTitle: "Yêu cầu hẹn và chuyển dữ liệu",
+            appointmentText:
+              "DMF lưu yêu cầu hẹn và thông báo qua email cho đội ngũ phụ trách. Chúng tôi xác nhận thời gian riêng. Dữ liệu có thể được chuyển về trụ sở tại Việt Nam để xử lý.",
           },
           rights: {
             title: "6. Quyền của Bạn với tư cách là Người bị ảnh hưởng",

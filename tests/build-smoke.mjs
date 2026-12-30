@@ -840,6 +840,12 @@ try {
     "PASS public chat: guided FAQ, mixed intents, vn alias, unknown handoff, guarded diagnostics\n"
   );
   const key = crypto.randomUUID();
+  const appointmentPage = await fetch(`${base}/termin`);
+  assert.equal(appointmentPage.status, 200);
+  const appointmentHtml = await appointmentPage.text();
+  assert.match(appointmentHtml, /Terminanfrage senden/);
+  assert.match(appointmentHtml, /href="tel:\+491749015811"/);
+  assert.doesNotMatch(appointmentHtml, /calendly\.com|googletagmanager\.com/);
   assert.equal((await post("/api/contact", contact, key)).status, 200);
   const duplicate = await post("/api/contact", contact, key);
   assert.equal((await duplicate.json()).duplicate, true);

@@ -1,4 +1,5 @@
 "use server";
+import { searchLibraryImages } from "@/lib/blog/library-images";
 import { revalidatePath } from "next/cache";
 
 import { createAdminClient as createClient } from "@/lib/auth/admin";
@@ -10,8 +11,7 @@ import {
   BlogLanguage,
 } from "./types";
 import { buildBlogSystemPrompt, buildTopicSuggestionsPrompt } from "@/lib/prompts/blog-writer";
-import { runWithGrokModelFallback, GrokMessage } from "@/lib/ai/grok";
-import { runWithOpenRouterFallback } from "@/lib/ai/openrouter";
+import { generateText, type TextMessage } from "@/lib/ai/text";
 
 export async function generateBlogPost(
   request: BlogGenerationRequest
@@ -31,25 +31,20 @@ export async function generateBlogPost(
       return { success: false, error: "Missing required fields" };
     }
 
-    const openRouterKey = process.env.OPENROUTER_API_KEY?.trim() || "";
-    const xaiKey = process.env.XAI_API_KEY?.trim() || "";
-
-    if (!openRouterKey && !xaiKey) {
-      return { success: false, error: "API not configured" };
-    }
-
-    const grokMessages: GrokMessage[] = [
+    const messages: TextMessage[] = [
       { role: "system", content: buildBlogSystemPrompt(request) },
       { role: "user", content: `Write a blog post about: "${request.topic}"` },
     ];
 
-    const result = openRouterKey
-      ? await runWithOpenRouterFallback(openRouterKey, grokMessages, {
-          maxTokens: 2500,
-          temperature: 0.4,
-          timeoutMs: 28000,
-        })
-      : await runWithGrokModelFallback(xaiKey, grokMessages);
+    const result = await generateText(
+      messages,
+      {
+        maxTokens: 2500,
+        temperature: 0.4,
+        timeoutMs: 28000,
+      },
+      "blog"
+    );
     const rawText = result.text;
 
     // Extract text content
@@ -142,20 +137,17 @@ export async function getTopicSuggestions(
     }
 
     const systemPrompt = buildTopicSuggestionsPrompt(language, category);
-    const openRouterKey = process.env.OPENROUTER_API_KEY?.trim() || "";
-    const xaiKey = process.env.XAI_API_KEY?.trim() || "";
-    if (!openRouterKey && !xaiKey) {
-      return { success: false, error: "API not configured" };
-    }
 
-    const messages: GrokMessage[] = [{ role: "user", content: systemPrompt }];
-    const result = openRouterKey
-      ? await runWithOpenRouterFallback(openRouterKey, messages, {
-          maxTokens: 900,
-          temperature: 0.5,
-          timeoutMs: 18000,
-        })
-      : await runWithGrokModelFallback(xaiKey, messages);
+    const messages: TextMessage[] = [{ role: "user", content: systemPrompt }];
+    const result = await generateText(
+      messages,
+      {
+        maxTokens: 900,
+        temperature: 0.5,
+        timeoutMs: 18000,
+      },
+      "blog"
+    );
     const rawText = result.text;
     if (!rawText) {
       return { success: false, error: "No content generated" };
@@ -202,53 +194,7 @@ export async function searchImages(
       return { success: false, error: "Query parameter is required" };
     }
 
-    const unsplashKey = process.env.UNSPLASH_ACCESS_KEY?.trim();
-    if (unsplashKey) {
-      const unsplashResponse = await fetch(
-        `https://api.unsplash.com/search/photos?query=${encodeURIComponent(cleanQuery)}&per_page=12&orientation=landscape`,
-        {
-          headers: { Authorization: `Client-ID ${unsplashKey}` },
-        }
-      );
-      if (unsplashResponse.ok) {
-        const unsplashData = await unsplashResponse.json();
-        const images: ImageSuggestion[] = (unsplashData.results || []).map(
-          (photo: {
-            id: string;
-            description: string | null;
-            alt_description: string | null;
-            urls: { small: string; regular: string; full: string };
-            user: { name: string; links: { html: string } };
-          }) => ({
-            id: photo.id,
-            query: cleanQuery,
-            description: photo.alt_description || photo.description || cleanQuery,
-            urls: {
-              small: photo.urls.small,
-              regular: photo.urls.regular,
-              full: photo.urls.full,
-            },
-            author: photo.user.name,
-            authorUrl: photo.user.links.html,
-          })
-        );
-        return { success: true, data: images };
-      }
-    }
-
-    const placeholders: ImageSuggestion[] = Array.from({ length: 6 }, (_, i) => ({
-      id: `placeholder-${i}`,
-      query: cleanQuery,
-      description: `${cleanQuery} - Image ${i + 1}`,
-      urls: {
-        small: `https://picsum.photos/seed/${encodeURIComponent(cleanQuery + i)}/400/300`,
-        regular: `https://picsum.photos/seed/${encodeURIComponent(cleanQuery + i)}/800/600`,
-        full: `https://picsum.photos/seed/${encodeURIComponent(cleanQuery + i)}/1920/1080`,
-      },
-      author: "Picsum Photos",
-      authorUrl: "https://picsum.photos",
-    }));
-    return { success: true, data: placeholders };
+    return { success: true, data: searchLibraryImages(cleanQuery) };
   } catch (error) {
     return {
       success: false,

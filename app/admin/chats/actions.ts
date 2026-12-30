@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { createPrivilegedAdminClient } from "@/lib/auth/admin";
-import { runWithOpenRouterFallback } from "@/lib/ai/openrouter";
+import { generateText, textProvider } from "@/lib/ai/text";
 
 // ============================================
 // TYPES
@@ -237,9 +237,8 @@ export async function analyzeChatSessionWithAI(
 
   const typedSession = session as ChatSession;
   const fallback = buildFallbackChatAnalysis(typedSession);
-  const apiKey = process.env.OPENROUTER_API_KEY?.trim();
 
-  if (!apiKey || !typedSession.messages || typedSession.messages.length === 0) {
+  if (!textProvider() || !typedSession.messages || typedSession.messages.length === 0) {
     return fallback;
   }
 
@@ -262,8 +261,7 @@ Antworte AUSSCHLIESSLICH als valides JSON-Objekt:
 }`;
 
   try {
-    const { text } = await runWithOpenRouterFallback(
-      apiKey,
+    const { text } = await generateText(
       [
         { role: "system", content: systemPrompt },
         {

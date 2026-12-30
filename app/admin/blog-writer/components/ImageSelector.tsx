@@ -154,12 +154,7 @@ export function ImageSelector({
 
       {/* Attribution */}
       {images.length > 0 && (
-        <p className="text-[10px] text-slate-400 mt-2 text-center">
-          Bilder von{" "}
-          <a href="https://unsplash.com" target="_blank" rel="noopener" className="underline">
-            Unsplash
-          </a>
-        </p>
+        <p className="text-[10px] text-slate-400 mt-2 text-center">Bildarchiv von DMF Talents</p>
       )}
     </div>
   );

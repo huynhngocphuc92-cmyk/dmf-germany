@@ -1,4 +1,5 @@
 "use client";
+import { analyticsHeaders } from "@/components/CookieConsent";
 
 import { useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
@@ -144,6 +145,7 @@ export function InlineBlogLeadCard({
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          ...analyticsHeaders(),
           "Idempotency-Key": submissionKey.forPayload(payload),
         },
         body: JSON.stringify(

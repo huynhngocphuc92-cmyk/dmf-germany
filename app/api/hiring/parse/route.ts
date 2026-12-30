@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { checkRateLimit, getClientIp, RATE_LIMITS } from "@/lib/rate-limit";
-import { runWithOpenRouterFallback } from "@/lib/ai/openrouter";
+import { generateText, textProvider } from "@/lib/ai/text";
 import { getFeaturedCandidates } from "@/lib/supabase/candidates";
 import { mergeWithDmfPoolCandidates } from "@/lib/candidates/dmf-pool-data";
 import { siteUrl } from "@/lib/site";
@@ -164,9 +164,8 @@ export async function POST(request: NextRequest) {
     const fallback = deterministicParseHiringText(text, lang);
     const { data: candidatePool } = await getFeaturedCandidates();
     const pool = mergeWithDmfPoolCandidates(candidatePool);
-    const apiKey = process.env.OPENROUTER_API_KEY?.trim();
 
-    if (!apiKey) {
+    if (!textProvider()) {
       const topMatches = rankTopCandidatesForJd(text, fallback.service, pool);
       return NextResponse.json({
         success: true,
@@ -191,8 +190,7 @@ Antworte AUSSCHLIESSLICH als valides JSON-Objekt:
 {"service": "skilled", "headcount": "2", "location": "...", "timing": "...", "summaryMessage": "..."}`;
 
     try {
-      const { text: aiText } = await runWithOpenRouterFallback(
-        apiKey,
+      const { text: aiText } = await generateText(
         [
           { role: "system", content: systemPrompt },
           { role: "user", content: text },

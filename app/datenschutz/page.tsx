@@ -77,8 +77,8 @@ export default function DatenschutzPage() {
           text: datenschutz.sections.contactForm.storageText,
         },
         {
-          subtitle: datenschutz.sections.contactForm.nodemailerTitle,
-          text: datenschutz.sections.contactForm.nodemailerText,
+          subtitle: datenschutz.sections.contactForm.mailTitle,
+          text: datenschutz.sections.contactForm.mailText,
           important: true,
         },
       ],
@@ -92,16 +92,16 @@ export default function DatenschutzPage() {
           text: datenschutz.sections.thirdParty.hostingText,
         },
         {
-          subtitle: datenschutz.sections.thirdParty.telegramTitle,
-          text: datenschutz.sections.thirdParty.telegramText,
+          subtitle: datenschutz.sections.thirdParty.analyticsTitle,
+          text: datenschutz.sections.thirdParty.analyticsText,
         },
         {
           subtitle: datenschutz.sections.thirdParty.mapsTitle,
           text: datenschutz.sections.thirdParty.mapsText,
         },
         {
-          subtitle: datenschutz.sections.thirdParty.calendlyTitle,
-          text: datenschutz.sections.thirdParty.calendlyText,
+          subtitle: datenschutz.sections.thirdParty.appointmentTitle,
+          text: datenschutz.sections.thirdParty.appointmentText,
         },
       ],
     },

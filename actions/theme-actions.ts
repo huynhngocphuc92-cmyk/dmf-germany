@@ -1,4 +1,5 @@
 "use server";
+import { uploadAdminImage, deleteAdminImage } from "@/lib/media/admin-images";
 
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { revalidatePath } from "next/cache";
@@ -57,7 +58,7 @@ function getWorkerEdgeCacheContext(): {
 
 function siteAssetsCacheRequest(serializedKeys: string): Request {
   return new Request(
-    `${SITE_ASSETS_CACHE_ORIGIN}/__internal_cache/v1/site-assets?keys=${encodeURIComponent(serializedKeys)}`,
+    `${SITE_ASSETS_CACHE_ORIGIN}/__internal_cache/v2/site-assets?keys=${encodeURIComponent(serializedKeys)}`,
     { method: "GET" }
   );
 }
@@ -418,7 +419,7 @@ export async function updateSiteConfig(
 // ============================================
 
 /**
- * Upload image to Supabase Storage and return public URL
+ * Upload an admin image and return its public URL
  * PROTECTED: Requires authentication
  */
 export async function uploadThemeImage(
@@ -444,24 +445,8 @@ export async function uploadThemeImage(
       return { url: null, error: "Invalid file type. Only JPG, PNG, WebP, GIF allowed." };
     }
 
-    // Generate unique filename
-    const fileExt = file.name.split(".").pop();
-    const fileName = `theme/${Date.now()}-${Math.random().toString(36).substring(2)}.${fileExt}`;
-
-    const { error: uploadError } = await supabase.storage.from("images").upload(fileName, file, {
-      cacheControl: "3600",
-      upsert: false,
-    });
-
-    if (uploadError) {
-      console.error("Error uploading theme image:", uploadError);
-      return { url: null, error: uploadError.message };
-    }
-
-    // Get public URL
-    const { data: urlData } = supabase.storage.from("images").getPublicUrl(fileName);
-
-    return { url: urlData.publicUrl, error: null };
+    const url = await uploadAdminImage(supabase, "theme", file);
+    return { error: null, url };
   } catch (err) {
     console.error("Error in uploadThemeImage:", err);
     return { url: null, error: "Failed to upload image" };
@@ -477,22 +462,8 @@ export async function deleteThemeImage(url: string): Promise<{ error: string | n
     // Verify authentication before any mutation
     const supabase = await createClient();
 
-    // Extract path from URL (after /images/)
-    const urlParts = url.split("/images/");
-    if (urlParts.length < 2) {
-      return { error: "Invalid image URL" };
-    }
-
-    const filePath = urlParts[1];
-
-    const { error } = await supabase.storage.from("images").remove([filePath]);
-
-    if (error) {
-      console.error("Error deleting theme image:", error);
-      return { error: error.message };
-    }
-
-    return { error: null };
+    const removed = await deleteAdminImage(supabase, "theme", url);
+    return { error: removed ? null : "Invalid image URL" };
   } catch (err) {
     console.error("Error in deleteThemeImage:", err);
     return { error: "Failed to delete image" };

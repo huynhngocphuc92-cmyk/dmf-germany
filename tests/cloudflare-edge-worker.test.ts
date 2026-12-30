@@ -84,9 +84,9 @@ describe("Cloudflare Edge Worker Policy & Handlers", () => {
     expect(avif?.routeGroup).toBe("image");
     expect(avif?.ttlSeconds).toBe(2592000);
     expect(avif?.browserCacheControl).toContain("immutable");
-    expect(avif?.cacheKeyUrl).toContain("/__edge_cache/v1/img/avif/_next/image");
-    expect(webp?.cacheKeyUrl).toContain("/__edge_cache/v1/img/webp/_next/image");
-    expect(orig?.cacheKeyUrl).toContain("/__edge_cache/v1/img/orig/_next/image");
+    expect(avif?.cacheKeyUrl).toContain("/__edge_cache/v2/img/avif/_next/image");
+    expect(webp?.cacheKeyUrl).toContain("/__edge_cache/v2/img/webp/_next/image");
+    expect(orig?.cacheKeyUrl).toContain("/__edge_cache/v2/img/orig/_next/image");
   });
 
   it("assigns expected TTLs for public HTML, Markdown, MCP, and metadata routes", () => {
@@ -113,7 +113,7 @@ describe("Cloudflare Edge Worker Policy & Handlers", () => {
   it("strips benign UTM query parameters while bypassing disallowed query params", () => {
     const utmUrl = new URL("https://www.dmf-talents.de/blog?utm_source=linkedin&fbclid=123");
     const utmPolicy = getEdgeCachePolicy(new Request(utmUrl), utmUrl);
-    expect(utmPolicy?.cacheKeyUrl).toBe("https://www.dmf-talents.de/__edge_cache/v1/html/blog");
+    expect(utmPolicy?.cacheKeyUrl).toBe("https://www.dmf-talents.de/__edge_cache/v2/html/blog");
 
     const dynamicUrl = new URL("https://www.dmf-talents.de/blog?q=pflege");
     expect(getEdgeCachePolicy(new Request(dynamicUrl), dynamicUrl)).toBeNull();

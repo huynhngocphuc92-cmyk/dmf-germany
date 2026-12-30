@@ -1,7 +1,8 @@
 import "server-only";
 import { z } from "zod";
 import { createIntakeClient } from "@/lib/supabase/intake";
-import { isSmtpConfigured } from "@/lib/email/transporter";
+import { telegramConfig, teamRecipient } from "@/lib/email/routing";
+import { isMailConfigured } from "@/lib/email/transporter";
 import { isNotificationDeliveryEnabled, isPreviewDeploy } from "@/lib/env/runtime";
 
 const count = z.number().int().nonnegative();
@@ -18,8 +19,8 @@ export async function operationsHealth() {
       process.env.NEXT_PUBLIC_SUPABASE_URL &&
       (process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY)
     ),
-    smtpConfigured: isSmtpConfigured() && Boolean(process.env.CONTACT_EMAIL),
-    telegramConfigured: Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID),
+    smtpConfigured: isMailConfigured() && Boolean(teamRecipient()),
+    telegramConfigured: Boolean(telegramConfig()),
     deliveryEnabled: isNotificationDeliveryEnabled(),
   };
   // Telegram is optional; its absence is informational, not a required-email outage.

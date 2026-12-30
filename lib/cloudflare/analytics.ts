@@ -37,6 +37,7 @@ export interface EdgeAnalyticsReport {
   available: boolean;
   window: AnalyticsWindow;
   error?: string;
+  forms: Record<string, number>;
   totalRequests: number;
   cacheHits: number;
   cacheMisses: number;
@@ -59,6 +60,7 @@ const SQL_INTERVALS: Record<AnalyticsWindow, string> = {
 };
 
 interface RouteRow {
+  form?: string;
   route_group?: string;
   cache_status?: string;
   reqs?: string | number;
@@ -86,6 +88,7 @@ function emptyReport(
     available: false,
     window,
     ...(error ? { error } : {}),
+    forms: {},
     totalRequests: 0,
     cacheHits: 0,
     cacheMisses: 0,
@@ -150,7 +153,7 @@ export async function fetchEdgeAnalyticsReport(
       runAnalyticsSql<RouteRow>(
         accountId,
         token,
-        `SELECT blob1 AS route_group, blob3 AS cache_status, SUM(_sample_interval) AS reqs, round(SUM(double2 * _sample_interval) / SUM(_sample_interval), 1) AS avg_ms FROM dmf_talents_telemetry WHERE timestamp >= NOW() - ${interval} GROUP BY route_group, cache_status ORDER BY reqs DESC FORMAT JSON`
+        `SELECT blob1 AS route_group, blob3 AS cache_status, blob7 AS form, SUM(_sample_interval) AS reqs, round(SUM(double2 * _sample_interval) / SUM(_sample_interval), 1) AS avg_ms FROM dmf_talents_telemetry WHERE timestamp >= NOW() - ${interval} GROUP BY route_group, cache_status, form ORDER BY reqs DESC FORMAT JSON`
       ),
       runAnalyticsSql<ClientRow>(
         accountId,
@@ -190,10 +193,13 @@ export async function fetchEdgeAnalyticsReport(
     let totalHitWeightedMs = 0;
     let totalMissWeightedMs = 0;
 
+    const forms: Record<string, number> = {};
     for (const row of routeRows) {
       const group = row.route_group || "other";
       const status = row.cache_status || "BYPASS";
       const count = toNum(row.reqs);
+      if (row.form && ["contact", "appointment", "hiring", "profile", "lead"].includes(row.form))
+        forms[row.form] = (forms[row.form] ?? 0) + count;
       const avgMs = toNum(row.avg_ms);
 
       if (group === "cron") {
@@ -276,6 +282,7 @@ export async function fetchEdgeAnalyticsReport(
       configured: true,
       available: true,
       window,
+      forms,
       totalRequests,
       cacheHits,
       cacheMisses,

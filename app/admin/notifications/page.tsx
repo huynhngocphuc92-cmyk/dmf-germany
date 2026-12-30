@@ -1,5 +1,6 @@
 import { createAdminClient } from "@/lib/auth/admin";
 import Link from "next/link";
+import { cloudflareMailEnabled } from "@/lib/cloudflare/services";
 import { z } from "zod";
 import { RetryButton } from "./retry-button";
 
@@ -46,7 +47,10 @@ export default async function NotificationsPage({
   let query = db
     .from("notification_deliveries")
     .select("id,submission_id,channel,status,attempts,last_error,updated_at", { count: "exact" });
-  if (!all) query = query.neq("status", "sent");
+  if (!all) {
+    query = query.neq("status", "sent");
+    if (cloudflareMailEnabled()) query = query.neq("channel", "telegram");
+  }
   const { data, error, count } = await query
     .order("updated_at", { ascending: false })
     .order("id")

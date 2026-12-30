@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { checkRateLimit, getClientIp, RATE_LIMITS } from "@/lib/rate-limit";
-import { runWithOpenRouterFallback } from "@/lib/ai/openrouter";
+import { generateText, textProvider } from "@/lib/ai/text";
 import { getFeaturedCandidates } from "@/lib/supabase/candidates";
 import {
   findDmfPoolCandidateById,
@@ -310,9 +310,8 @@ export async function POST(request: NextRequest) {
     const candidates = parsed.data.candidates ?? (await resolveAutonomousCandidatePool());
 
     const fallback = computeDeterministicMatches(query, candidates, lang);
-    const apiKey = process.env.OPENROUTER_API_KEY?.trim();
 
-    if (!apiKey) {
+    if (!textProvider()) {
       return NextResponse.json({ ...fallback, mode: "guided" });
     }
 
@@ -336,8 +335,7 @@ Antworte AUSSCHLIESSLICH als valides JSON-Objekt:
 }`;
 
     try {
-      const { text, modelName } = await runWithOpenRouterFallback(
-        apiKey,
+      const { text, modelName } = await generateText(
         [
           { role: "system", content: systemPrompt },
           {

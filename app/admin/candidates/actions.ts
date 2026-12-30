@@ -1,4 +1,5 @@
 "use server";
+import { uploadAdminImage, deleteAdminImage } from "@/lib/media/admin-images";
 
 import { z } from "zod";
 import {
@@ -206,15 +207,6 @@ export async function deleteCandidate(
       .eq("id", id)
       .single();
 
-    // Delete avatar from storage if exists
-    if (candidate?.avatar_url) {
-      const avatarPath = candidate.avatar_url.split("/").pop();
-      if (avatarPath) {
-        await supabase.storage.from("candidates").remove([avatarPath]);
-      }
-    }
-
-    // Delete the candidate
     const { error } = await supabase.from("candidates").delete().eq("id", id);
 
     if (error) {
@@ -222,6 +214,10 @@ export async function deleteCandidate(
       return { success: false, error: error.message };
     }
 
+    if (candidate?.avatar_url)
+      await deleteAdminImage(supabase, "avatars", candidate.avatar_url).catch(() =>
+        console.error("[Media] avatars cleanup failed")
+      );
     invalidateCandidates(id);
     return { success: true, error: null };
   } catch (err) {
@@ -264,29 +260,8 @@ export async function uploadAvatar(
       };
     }
 
-    // Generate unique filename
-    const fileExt = file.name.split(".").pop();
-    const fileName = `${Date.now()}-${Math.random().toString(36).substring(7)}.${fileExt}`;
-
-    // Upload to Supabase Storage
-    const { error: uploadError } = await supabase.storage
-      .from("candidates")
-      .upload(fileName, file, {
-        cacheControl: "3600",
-        upsert: false,
-      });
-
-    if (uploadError) {
-      console.error("Error uploading avatar:", uploadError);
-      return { success: false, error: uploadError.message };
-    }
-
-    // Get public URL
-    const {
-      data: { publicUrl },
-    } = supabase.storage.from("candidates").getPublicUrl(fileName);
-
-    return { success: true, error: null, url: publicUrl };
+    const url = await uploadAdminImage(supabase, "avatars", file);
+    return { success: true, error: null, url };
   } catch (err) {
     console.error("Unexpected error:", err);
     return { success: false, error: "Ein unerwarteter Fehler ist aufgetreten." };
@@ -304,20 +279,8 @@ export async function deleteAvatar(
     // Verify authentication before any mutation
     const supabase = await createClient();
 
-    // Extract filename from URL
-    const fileName = url.split("/").pop();
-    if (!fileName) {
-      return { success: false, error: "Ungültige URL." };
-    }
-
-    const { error } = await supabase.storage.from("candidates").remove([fileName]);
-
-    if (error) {
-      console.error("Error deleting avatar:", error);
-      return { success: false, error: error.message };
-    }
-
-    return { success: true, error: null };
+    const removed = await deleteAdminImage(supabase, "avatars", url);
+    return { success: removed, error: removed ? null : "Invalid image URL" };
   } catch (err) {
     console.error("Unexpected error:", err);
     return { success: false, error: "Ein unerwarteter Fehler ist aufgetreten." };

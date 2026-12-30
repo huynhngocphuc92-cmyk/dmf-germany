@@ -157,7 +157,7 @@ describe("Curated public FAQ and shared model error detection", () => {
     );
     expect(getFallbackChatResponse("en", "university contact")).toContain("prospective students");
     expect(getFallbackChatResponse("en", "book a meeting")).toContain(
-      "calendly.com/contact-dmf/30min"
+      "https://www.dmf-talents.de/termin"
     );
   });
 

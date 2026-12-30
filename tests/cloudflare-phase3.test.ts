@@ -83,7 +83,13 @@ describe("Phase 3: R2 Media Offload, 308 Legacy Redirects & Analytics Engine", (
             data: [
               { route_group: "blog", cache_status: "HIT", reqs: "80", avg_ms: 10 },
               { route_group: "blog", cache_status: "MISS", reqs: "20", avg_ms: 600 },
-              { route_group: "auth", cache_status: "BYPASS", reqs: "10", avg_ms: 120 },
+              {
+                route_group: "api",
+                cache_status: "BYPASS",
+                reqs: "10",
+                avg_ms: 120,
+                form: "appointment",
+              },
               { route_group: "cron", cache_status: "OK", reqs: "12", avg_ms: 900 },
               { route_group: "cron", cache_status: "ERR", reqs: "1", avg_ms: 500 },
             ],
@@ -132,6 +138,7 @@ describe("Phase 3: R2 Media Offload, 308 Legacy Redirects & Analytics Engine", (
     expect(report.configured).toBe(true);
     expect(report.available).toBe(true);
     expect(report.totalRequests).toBe(110);
+    expect(report.forms).toEqual({ appointment: 10 });
     expect(report.cacheHits).toBe(80);
     expect(report.cacheMisses).toBe(20);
     expect(report.cacheBypasses).toBe(10);
@@ -165,7 +172,7 @@ describe("Phase 3: R2 Media Offload, 308 Legacy Redirects & Analytics Engine", (
     expect(report.error).toBeTruthy();
   });
 
-  it("configures CSP headers to permit regional GA4 endpoints, Cloudflare RUM, and R2 media", async () => {
+  it("configures CSP headers to allow Cloudflare RUM and R2 media without GA4 or direct AI requests", async () => {
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://example.supabase.co");
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY", "sb_publishable_test");
     const { default: nextConfig } = await import("../next.config");
@@ -185,14 +192,10 @@ describe("Phase 3: R2 Media Offload, 308 Legacy Redirects & Analytics Engine", (
       })
     );
 
-    expect(directives["script-src"]).toContain("https://*.googletagmanager.com");
+    expect(csp).not.toMatch(
+      /google-analytics|analytics\.google|googletagmanager|api\.x\.ai|api\.telegram/
+    );
     expect(directives["script-src"]).toContain("https://static.cloudflareinsights.com");
-    expect(directives["img-src"]).toContain("https://*.google-analytics.com");
-    expect(directives["img-src"]).toContain("https://*.googletagmanager.com");
-    expect(directives["connect-src"]).toContain("https://*.google-analytics.com");
-    expect(directives["connect-src"]).toContain("https://*.analytics.google.com");
-    expect(directives["connect-src"]).toContain("https://analytics.google.com");
-    expect(directives["connect-src"]).toContain("https://*.googletagmanager.com");
     expect(directives["connect-src"]).toContain("https://cloudflareinsights.com");
     expect(directives["media-src"]).toContain(
       "'self' blob: https://*.supabase.co https://media.dmf-talents.de"

@@ -1,4 +1,6 @@
 "use client";
+import { analyticsHeaders } from "@/components/CookieConsent";
+import { useRouter } from "next/navigation";
 import { withDeadline } from "@/lib/requests/deadline";
 import {
   boundMessages,
@@ -86,7 +88,7 @@ const chatTranslations = {
     error: "Es ist ein Fehler aufgetreten. Bitte versuchen Sie es erneut.",
     rateLimit: "Zu viele Anfragen. Bitte warten Sie einen Moment.",
     quickActions: {
-      booking: "Beratung buchen",
+      booking: "Termin anfragen",
       ausbildung: "Ausbildung",
       studium: "Studium",
       fachkraefte: "Fachkräfte",
@@ -113,7 +115,7 @@ const chatTranslations = {
     error: "An error occurred. Please try again.",
     rateLimit: "Too many requests. Please wait a moment.",
     quickActions: {
-      booking: "Book Consultation",
+      booking: "Request a consultation",
       ausbildung: "Vocational Training",
       studium: "University",
       fachkraefte: "Skilled Workers",
@@ -140,7 +142,7 @@ const chatTranslations = {
     error: "Đã xảy ra lỗi. Vui lòng thử lại.",
     rateLimit: "Quá nhiều yêu cầu. Vui lòng đợi một chút.",
     quickActions: {
-      booking: "Đặt lịch tư vấn",
+      booking: "Yêu cầu lịch tư vấn",
       ausbildung: "Du học nghề",
       studium: "Đại học",
       fachkraefte: "Lao động",
@@ -158,10 +160,6 @@ const chatTranslations = {
   },
 };
 
-// Calendly URL
-const CALENDLY_URL =
-  process.env.NEXT_PUBLIC_CALENDLY_URL || "https://calendly.com/contact-dmf/30min";
-
 // ============================================
 // COMPONENT
 // ============================================
@@ -172,6 +170,7 @@ export interface SmartChatBotProps {
 }
 
 export const SmartChatBot = ({ open, onClose }: SmartChatBotProps = {}) => {
+  const router = useRouter();
   const { lang } = useLanguage();
   const t = chatTranslations[lang] || chatTranslations.de;
 
@@ -512,8 +511,8 @@ export const SmartChatBot = ({ open, onClose }: SmartChatBotProps = {}) => {
   // Handle quick action click
   const handleQuickAction = (action: QuickAction) => {
     if (action.id === "booking") {
-      // Open Calendly directly
-      window.open(CALENDLY_URL, "_blank", "noopener,noreferrer");
+      handleClose();
+      router.push("/termin");
     } else if (action.id === "contact") {
       openLeadForm();
     } else {
@@ -584,6 +583,7 @@ export const SmartChatBot = ({ open, onClose }: SmartChatBotProps = {}) => {
             success?: boolean;
             saved?: boolean;
           }>("/api/leads", bodyPayload, signal, {
+            ...analyticsHeaders(),
             "Idempotency-Key": submissionKey(intakePayload),
           }),
         LEAD_DEADLINE_MS,

@@ -6,7 +6,6 @@ import {
   Bot,
   CheckCircle2,
   Clock,
-  ExternalLink,
   Globe,
   Server,
   Zap,
@@ -43,7 +42,6 @@ export default async function AnalyticsPage({
 }) {
   const { range } = await searchParams;
   const window: AnalyticsWindow = range === "7d" ? "7d" : "24h";
-  const gaId = process.env.NEXT_PUBLIC_GA_ID;
   const report = await fetchEdgeAnalyticsReport(window);
 
   return (
@@ -56,7 +54,7 @@ export default async function AnalyticsPage({
             <code className="text-xs bg-slate-100 px-1.5 py-0.5 rounded">
               dmf_talents_telemetry
             </code>
-            ) &amp; GA4.
+            ).
           </p>
         </div>
 
@@ -341,65 +339,34 @@ export default async function AnalyticsPage({
         </div>
       </div>
 
-      {/* Google Analytics 4 + Cloudflare Dashboards */}
-      <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs">
-        <div className="flex items-start gap-4">
-          <div className="p-3 bg-blue-50 rounded-lg">
-            <BarChart3 className="w-6 h-6 text-blue-600" />
-          </div>
-          <div className="flex-1">
-            <h3 className="font-semibold text-slate-900">
-              Google Analytics 4 &amp; Công cụ đo lường Cloudflare
-            </h3>
-            <p className="text-sm text-slate-500 mb-3">
-              Mã đo lường GA4:{" "}
-              <code className="bg-slate-100 px-2 py-0.5 rounded">{gaId || "Chưa cấu hình"}</code>
-            </p>
-
-            {gaId === "G-0P6ECEDSWG" ? (
-              <div className="text-sm text-emerald-700 flex items-center gap-2 mb-4">
-                <span className="w-2 h-2 bg-emerald-500 rounded-full animate-pulse" />
-                Mã GA4 khớp với cấu hình production
-              </div>
-            ) : (
-              <div className="text-sm text-amber-700 flex items-center gap-2 mb-4">
-                <AlertCircle className="w-4 h-4" />
-                Mã môi trường ({gaId || "Chưa có"}) khác với cấu hình mặc định (G-0P6ECEDSWG)
-              </div>
-            )}
-
-            <div className="flex flex-wrap gap-4 text-sm">
-              <a
-                href="https://analytics.google.com/"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-blue-600 hover:underline font-medium"
-              >
-                <span>Google Analytics 4</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-              <a
-                href="https://dash.cloudflare.com/cd2355b1655a8bf991ab9faaa0d14d5f/web-analytics"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-blue-600 hover:underline font-medium"
-              >
-                <span>Cloudflare Web Analytics (RUM)</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-              <a
-                href="https://dash.cloudflare.com/cd2355b1655a8bf991ab9faaa0d14d5f/ai/ai-gateway/gateways/dmf-ai-gateway"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-blue-600 hover:underline font-medium"
-              >
-                <span>Cloudflare AI Gateway (dmf-ai-gateway)</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
+      <section className="bg-white p-6 rounded-xl border border-slate-200">
+        <h2 className="flex items-center gap-2 font-semibold">
+          <BarChart3 size={20} /> Yêu cầu đã lưu
+        </h2>
+        <p className="text-sm text-slate-500 mt-1">
+          Số liệu ước tính từ Cloudflare Analytics Engine, chỉ gồm lượt gửi có đồng ý thống kê. Xem
+          từng yêu cầu trong hộp thư quản trị.
+        </p>
+        <dl className="mt-4 grid grid-cols-2 gap-4 lg:grid-cols-5">
+          {Object.entries({
+            appointment: "Hẹn tư vấn",
+            contact: "Liên hệ",
+            hiring: "Tuyển dụng",
+            profile: "Hồ sơ",
+            lead: "Chat và blog",
+          }).map(([id, label]) => (
+            <div key={id}>
+              <dt className="text-sm text-slate-500">{label}</dt>
+              <dd className="text-xl font-semibold">
+                {report.available ? (report.forms[id] ?? 0).toLocaleString("vi-VN") : "—"}
+              </dd>
             </div>
-          </div>
-        </div>
-      </div>
+          ))}
+        </dl>
+        <Link className="inline-block mt-4 text-sm text-blue-700 underline" href="/admin/settings">
+          Xem cấu hình dịch vụ
+        </Link>
+      </section>
     </div>
   );
 }

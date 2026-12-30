@@ -1,11 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { requireAdmin } from "@/lib/auth/admin";
 import { adminAuthorizationResponse } from "@/lib/auth/admin-http";
-import {
-  getOpenRouterCandidateModels,
-  runWithOpenRouterFallback,
-  type OpenRouterMessage,
-} from "@/lib/ai/openrouter";
+import { generateText, textProvider, type TextMessage } from "@/lib/ai/text";
 import { providerFailure } from "@/lib/ai/provider-runtime";
 import {
   detectMessageLanguage,
@@ -46,9 +42,9 @@ export async function POST(request: NextRequest) {
       });
 
     const normalizedLanguage = language === "vn" ? "vi" : language;
-    const openRouterKey = process.env.OPENROUTER_API_KEY?.trim() || "";
+    const provider = textProvider();
 
-    if (openRouterKey) {
+    if (provider) {
       const effectiveLanguage = detectMessageLanguage(message, normalizedLanguage);
       if (!shouldUseGuidedCache(message)) {
         try {
@@ -56,23 +52,23 @@ export async function POST(request: NextRequest) {
             role: item.role,
             content: item.content.slice(0, 600),
           }));
-          const openRouterMessages: OpenRouterMessage[] = [
+          const messages: TextMessage[] = [
             { role: "system", content: buildChatbotSystemPrompt(effectiveLanguage) },
             ...boundedHistory,
             { role: "user", content: message },
           ];
-          const aiResult = await runWithOpenRouterFallback(openRouterKey, openRouterMessages, {
+          const aiResult = await generateText(messages, {
             timeoutMs: 12000,
           });
           return reply({
             message: aiResult.text,
             usage: aiResult.usage,
-            provider: "openrouter",
+            provider,
             model: aiResult.modelName,
             mode: "ai",
           });
         } catch (aiError) {
-          console.warn("[Chat] OpenRouter fallback to guided engine", {
+          console.warn("[Chat] AI fallback to guided engine", {
             requestId,
             code: providerFailure(aiError),
           });
@@ -124,7 +120,7 @@ export async function GET(request: NextRequest) {
       return reply({ error: "Diagnostics unavailable" }, 503);
     }
   }
-  const openRouterConfigured = Boolean(process.env.OPENROUTER_API_KEY?.trim());
+  const provider = textProvider();
   return reply({
     status: "ready",
     mode: "guided",
@@ -134,8 +130,8 @@ export async function GET(request: NextRequest) {
     ...(diagnostics
       ? {
           diagnostics: {
-            ai: openRouterConfigured
-              ? `openrouter configured (${getOpenRouterCandidateModels().join(" -> ")}); no provider requests performed`
+            ai: provider
+              ? `${provider} configured; no provider requests performed`
               : "disabled in this public-chat phase; no provider requests performed",
           },
         }

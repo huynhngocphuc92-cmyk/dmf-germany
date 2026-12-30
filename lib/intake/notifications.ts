@@ -1,6 +1,11 @@
 import { SITE_URL } from "@/lib/site";
 import { findDmfPoolCandidateById } from "@/lib/candidates/dmf-pool-data";
-import { contactAutoReplyTemplate, profileInquiryAutoReplyTemplate } from "@/lib/email-templates";
+import {
+  appointmentAutoReplyTemplate,
+  contactAutoReplyTemplate,
+  profileInquiryAutoReplyTemplate,
+} from "@/lib/email-templates";
+import { mailSender, teamRecipient, telegramConfig } from "@/lib/email/routing";
 import { getMailTransporter } from "@/lib/email/transporter";
 import { isNotificationDeliveryEnabled } from "@/lib/env/runtime";
 import { escapeHtml, escapeHtmlWithBreaks } from "@/lib/sanitize";
@@ -17,6 +22,7 @@ const jobSchema = z.object({
   kind: z.enum(["contact", "profile", "lead"]),
   payload: z.object({
     email: z.email(),
+    sourcePath: z.string().optional(),
     name: z.string().optional(),
     phone: z.string().optional(),
     company: z.string().optional(),
@@ -42,8 +48,10 @@ export async function deliverNotification(job: Job): Promise<DeliveryResult> {
     ? findDmfPoolCandidateById(p.candidateId)
     : null;
   const code = poolCandidate?.display_code || p.candidateId?.slice(0, 8).toUpperCase();
-  const title =
-    job.kind === "profile" || Boolean(code)
+  const appointment = job.kind === "contact" && p.sourcePath === "/termin" && !code;
+  const title = appointment
+    ? "Terminanfrage für Umit Elezov"
+    : job.kind === "profile" || Boolean(code)
       ? `Neue Profil-Anfrage #${code}`
       : job.kind === "lead"
         ? "Neue Anfrage aus dem Chat"
@@ -52,16 +60,15 @@ export async function deliverNotification(job: Job): Promise<DeliveryResult> {
           : "Neue Kontaktanfrage";
   try {
     if (job.channel === "telegram") {
-      const token = process.env.TELEGRAM_BOT_TOKEN;
-      const chatId = process.env.TELEGRAM_CHAT_ID;
-      if (!token || !chatId) return { status: "skipped", error: "telegram_not_configured" };
+      const telegram = telegramConfig();
+      if (!telegram) return { status: "skipped", error: "telegram_not_configured" };
       // Plain text; the notification links to the admin instead of forwarding private chat text.
-      const response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      const response = await fetch(`https://api.telegram.org/bot${telegram.token}/sendMessage`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: AbortSignal.timeout(10000),
         body: JSON.stringify({
-          chat_id: chatId,
+          chat_id: telegram.chatId,
           text: `${title}\nEine neue Anfrage wurde gespeichert. Bitte im DMF Admin prüfen.\n${SITE_URL}/admin/requests`,
         }),
       });
@@ -71,26 +78,28 @@ export async function deliverNotification(job: Job): Promise<DeliveryResult> {
         : { status: "failed", error: "telegram_rejected" };
     }
     const transporter = getMailTransporter();
-    const smtpUser = process.env.SMTP_USER?.trim();
-    const from =
-      process.env.SMTP_FROM?.trim() ||
-      (smtpUser?.includes("@") ? smtpUser : process.env.CONTACT_EMAIL?.trim()) ||
-      smtpUser;
-    const recipient = job.channel === "auto_reply" ? p.email : process.env.CONTACT_EMAIL;
+    const from = mailSender();
+    const recipient = job.channel === "auto_reply" ? p.email : teamRecipient(appointment);
     if (!transporter || !from || !recipient)
       return { status: "skipped", error: "smtp_not_configured" };
     const html =
       job.channel === "auto_reply"
-        ? code
-          ? profileInquiryAutoReplyTemplate(p.name || p.company || "", code)
-          : contactAutoReplyTemplate(p.name || "")
+        ? appointment
+          ? appointmentAutoReplyTemplate(p.name || "")
+          : code
+            ? profileInquiryAutoReplyTemplate(p.name || p.company || "", code)
+            : contactAutoReplyTemplate(p.name || "")
         : `<h2>${escapeHtml(title)}</h2><p>Name: ${escapeHtml(p.name || "–")}</p><p>E-Mail: ${escapeHtml(p.email)}</p><p>Firma: ${escapeHtml(p.company || "–")}</p><p>Telefon: ${escapeHtml(p.phone || "–")}</p><p>${escapeHtmlWithBreaks(p.message || p.interest || "–")}</p><p>Dienstleistung: ${escapeHtml(p.service || "–")} · Anzahl: ${escapeHtml(String(p.headcount || "–"))}</p><p>Einsatzort: ${escapeHtml(p.location || "–")} · Start: ${escapeHtml(p.timing || "–")}</p><p><a href="${SITE_URL}/admin/requests">Im Posteingang bearbeiten</a></p>`;
     const result = await transporter.sendMail({
       from: { name: "DMF Talents", address: from },
       to: { address: recipient, name: "" },
       ...(job.channel === "email" ? { replyTo: { address: p.email, name: "" } } : {}),
       subject:
-        job.channel === "auto_reply" ? "Ihre Anfrage wurde gespeichert – DMF Talents" : title,
+        job.channel === "auto_reply"
+          ? appointment
+            ? "Ihre Terminanfrage – DMF Talents"
+            : "Ihre Anfrage wurde gespeichert – DMF Talents"
+          : title,
       messageId: `<${job.id}@dmf-talents.de>`,
       html,
     });

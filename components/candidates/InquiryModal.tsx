@@ -1,7 +1,7 @@
 "use client";
+import { analyticsHeaders } from "@/components/CookieConsent";
 import { useSubmissionKey } from "@/lib/intake/client";
 
-import { trackEvent } from "@/components/analytics/GoogleAnalytics";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import {
   isTurnstileEnabled,
@@ -177,6 +177,7 @@ export const InquiryModal = ({ candidate, isOpen, onClose }: InquiryModalProps) 
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          ...analyticsHeaders(),
           "Idempotency-Key": submissionKey({ ...data, candidateId: candidate.id }),
         },
         body: JSON.stringify(
@@ -188,8 +189,6 @@ export const InquiryModal = ({ candidate, isOpen, onClose }: InquiryModalProps) 
 
       if (response.ok && result.success && result.saved) {
         setStatus("success");
-        // Conversion tracking (GA4) — lead từ yêu cầu hồ sơ ứng viên
-        if (!result.duplicate) trackEvent("generate_lead", { form: "profile" });
         setStatusMessage(copy.success);
         // Keep the saved confirmation visible until the user closes the dialog.
       } else {
